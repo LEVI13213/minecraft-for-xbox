@@ -49,7 +49,7 @@ jobs:
       - name: Stand-in for horizon_xbox.lib
         run: |
           New-Item -ItemType Directory -Force stub | Out-Null
-          cl /nologo /c /Fo:stub/stub.obj packaging/xbox/ci/stub.c
+          cl /nologo /c /Zl /Fo:stub/stub.obj packaging/xbox/ci/stub.c
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           lib /nologo /OUT:stub/horizon_xbox.lib stub/stub.obj
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
