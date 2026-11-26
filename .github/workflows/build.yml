@@ -56,7 +56,31 @@ jobs:
       - name: Build the C++/WinRT shell
         run: ./packaging/xbox/ci/build-shell.ps1 -LibDir "$PWD/stub"
 
+  # Rust errors in ~5 minutes on cheap Linux: cargo check for the UWP target. The C compiler is
+  # faked (only libmimalloc-sys needs one and nothing is linked in a check); the msix job waits for this.
+  rust-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust nightly with rust-src
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src
+          rustup default nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: xbox-uwp-check
+          cache-on-failure: true
+      - name: cargo check (x86_64-uwp-windows-msvc)
+        env:
+          CC_x86_64_uwp_windows_msvc: ${{ github.workspace }}/packaging/xbox/ci/fake-cc.sh
+          CXX_x86_64_uwp_windows_msvc: ${{ github.workspace }}/packaging/xbox/ci/fake-cc.sh
+          AR_x86_64_uwp_windows_msvc: ${{ github.workspace }}/packaging/xbox/ci/fake-ar.sh
+          CRATE_CC_NO_DEFAULTS: "1"
+        run: cargo check -p horizon-xbox --target x86_64-uwp-windows-msvc -Z build-std=std,panic_abort
+
   msix:
+    needs: [rust-check, shell]
     runs-on: windows-latest
     timeout-minutes: 120
     defaults:
