@@ -119,6 +119,14 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 
+# CI build of the Xbox package: release code without thin LTO and with parallel codegen. The
+# full `release` profile (used for v* tags) took ~36 min on the runner, this is several times faster.
+[profile.ci]
+inherits = "release"
+lto = false
+codegen-units = 16
+debug = 0
+
 # Optimized but quick-to-link builds for iteration: cargo build --profile fast
 [profile.fast]
 inherits = "release"

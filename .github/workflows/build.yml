@@ -31,6 +31,31 @@ env:
   PACKAGE_VERSION: ${{ inputs.version || '0.4.7.0' }}
 
 jobs:
+  # Quick feedback (a few minutes): the C++/WinRT shell against an empty stand-in for the Rust
+  # library, so shell and manifest errors do not wait for the long Rust build of the msix job.
+  shell:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - name: UWP build tools (only installed when the runner lacks them)
+        run: ./packaging/xbox/ci/install-uwp.ps1
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Stand-in for horizon_xbox.lib
+        run: |
+          New-Item -ItemType Directory -Force stub | Out-Null
+          cl /nologo /c /Fo:stub/stub.obj packaging/xbox/ci/stub.c
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          lib /nologo /OUT:stub/horizon_xbox.lib stub/stub.obj
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build the C++/WinRT shell
+        run: ./packaging/xbox/ci/build-shell.ps1 -LibDir "$PWD/stub"
+
   msix:
     runs-on: windows-latest
     timeout-minutes: 120
@@ -54,30 +79,17 @@ jobs:
           cache-on-failure: true
           workspaces: ". -> target"
 
-      - name: UWP build tools (Visual Studio UWP + C++ workload, Windows SDK)
-        run: |
-          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-          Write-Host "Visual Studio: $vs"
-          $args = @(
-            'modify', '--installPath', "`"$vs`"", '--quiet', '--norestart', '--noUpdateInstaller',
-            '--add', 'Microsoft.VisualStudio.Workload.Universal',
-            '--add', 'Microsoft.VisualStudio.ComponentGroup.UWP.VC',
-            '--add', 'Microsoft.VisualStudio.ComponentGroup.UWP.VC.BuildTools',
-            '--add', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
-            '--add', 'Microsoft.VisualStudio.Component.Windows11SDK.22621',
-            '--includeRecommended'
-          )
-          $p = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru -NoNewWindow
-          Write-Host "vs_installer exit code: $($p.ExitCode)"
-          # 3010 = installed, reboot suggested; not needed here.
-          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
+      - name: UWP build tools (only installed when the runner lacks them)
+        run: ./packaging/xbox/ci/install-uwp.ps1
 
       - name: Build the Rust staticlib (horizon-xbox)
         run: |
           # Rust's UWP target has no prebuilt std: build-std compiles it. The note with the
           # native libraries the staticlib needs is what the C++ link line must carry.
-          cargo rustc -p horizon-xbox --release --target $env:TARGET `
+          # Tags (v*) get the full release profile (thin LTO, slow); everything else the quick ci profile.
+          $profile = if ($env:GITHUB_REF -like 'refs/tags/v*') { 'release' } else { 'ci' }
+          Write-Host "cargo profile: $profile"
+          cargo rustc -p horizon-xbox --profile $profile --target $env:TARGET `
             -Z build-std=std,panic_abort `
             -- --print native-static-libs 2>&1 | Tee-Object -FilePath cargo-xbox.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -88,21 +100,12 @@ jobs:
           $joined = ($libs -join ';')
           Write-Host "native libs: $joined"
           "RUST_NATIVE_LIBS=$joined" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          $lib = Get-ChildItem -Recurse -Path "target/$env:TARGET/release" -Filter horizon_xbox.lib | Select-Object -First 1
+          $lib = Get-ChildItem -Path "target/$env:TARGET/$profile" -Filter horizon_xbox.lib | Select-Object -First 1
           if (-not $lib) { throw 'horizon_xbox.lib was not produced' }
           "RUST_LIB_DIR=$($lib.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build the C++/WinRT shell
-        run: |
-          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
-          Write-Host "MSBuild: $msbuild"
-          nuget restore packaging/xbox/packages.config -PackagesDirectory packaging/xbox/packages
-          & $msbuild packaging/xbox/HorizonXbox.vcxproj `
-            /p:Configuration=Release /p:Platform=x64 `
-            "/p:RustLibDir=$env:RUST_LIB_DIR" "/p:RustNativeLibs=$($env:RUST_NATIVE_LIBS -replace ';', '%3B')" `
-            /m /nologo /verbosity:minimal
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if (-not (Test-Path packaging/xbox/out/Release/HorizonXbox.exe)) { throw 'HorizonXbox.exe missing' }
+        run: ./packaging/xbox/ci/build-shell.ps1 -LibDir $env:RUST_LIB_DIR -NativeLibs $env:RUST_NATIVE_LIBS
 
       - name: Self-signed certificate
         run: |
