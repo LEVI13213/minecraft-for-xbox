@@ -7,7 +7,7 @@
             /p:RustLibDir=<dir with horizon_xbox.lib> /p:RustNativeLibs="<native-static-libs>"
 
   The Rust game is the staticlib `horizon_xbox.lib` (cargo build -p horizon-xbox, target
-  x86_64-uwp-windows-msvc); RustNativeLibs is what `cargo rustc -- --print native-static-libs` says.
+  x86_64-uwp-windows-msvc); RustNativeLibs is what `cargo rustc, then the print option native-static-libs` says.
 -->
 <Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup Label="Globals">

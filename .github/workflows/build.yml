@@ -51,6 +51,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           key: xbox-uwp
+          cache-on-failure: true
           workspaces: ". -> target"
 
       - name: UWP build tools (Visual Studio UWP + C++ workload, Windows SDK)
