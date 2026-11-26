@@ -98,7 +98,7 @@ jobs:
           nuget restore packaging/xbox/packages.config -PackagesDirectory packaging/xbox/packages
           & $msbuild packaging/xbox/HorizonXbox.vcxproj `
             /p:Configuration=Release /p:Platform=x64 `
-            "/p:RustLibDir=$env:RUST_LIB_DIR" "/p:RustNativeLibs=$env:RUST_NATIVE_LIBS" `
+            "/p:RustLibDir=$env:RUST_LIB_DIR" "/p:RustNativeLibs=$($env:RUST_NATIVE_LIBS -replace ';', '%3B')" `
             /m /nologo /verbosity:minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           if (-not (Test-Path packaging/xbox/out/Release/HorizonXbox.exe)) { throw 'HorizonXbox.exe missing' }
