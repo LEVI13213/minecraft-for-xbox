@@ -3,6 +3,7 @@
 // It owns what only a UWP process can do: the CoreApplication view, the window events, the
 // suspend/resume deferral, the Windows.Gaming.Input pad polling and its vibration motors. All
 // of it is forwarded through the C ABI in horizon_xbox.h; the game runs on its own thread.
+#include <windows.h>
 #include <atomic>
 #include <chrono>
 #include <cmath>
