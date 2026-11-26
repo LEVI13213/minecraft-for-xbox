@@ -164,14 +164,14 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         scale = 1.0;
         try {
             scale = static_cast<double>(
-                Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel());
+                winrt::Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel());
         } catch (...) {
         }
         if (!(scale > 0.0)) scale = 1.0;
         width = static_cast<uint32_t>(std::lround(dip_w * scale));
         height = static_cast<uint32_t>(std::lround(dip_h * scale));
         try {
-            auto mode = Windows::Graphics::Display::Core::HdmiDisplayInformation::GetForCurrentView()
+            auto mode = winrt::Windows::Graphics::Display::Core::HdmiDisplayInformation::GetForCurrentView()
                             .GetCurrentDisplayMode();
             uint32_t hw = mode.ResolutionWidthInRawPixels();
             uint32_t hh = mode.ResolutionHeightInRawPixels();
@@ -189,7 +189,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         m_window = window;
 
         try {
-            using namespace Windows::UI::ViewManagement;
+            using namespace winrt::Windows::UI::ViewManagement;
             auto view = ApplicationView::GetForCurrentView();
             view.SetDesiredBoundsMode(ApplicationViewBoundsMode::UseCoreWindow);
             view.TryEnterFullScreenMode();
@@ -197,12 +197,12 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         }
         try {
             // The pad's B button must not close the app through back navigation.
-            Windows::UI::Core::SystemNavigationManager::GetForCurrentView().BackRequested(
+            winrt::Windows::UI::Core::SystemNavigationManager::GetForCurrentView().BackRequested(
                 [](auto&&, BackRequestedEventArgs const& args) { args.Handled(true); });
         } catch (...) {
         }
         try {
-            Windows::System::Display::DisplayRequest request;
+            winrt::Windows::System::Display::DisplayRequest request;
             request.RequestActive();  // No screen saver while playing with the pad.
         } catch (...) {
         }
@@ -259,7 +259,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
     }
 
     void pointer_button(PointerEventArgs const& args, bool pressed) {
-        using Kind = Windows::UI::Input::PointerUpdateKind;
+        using Kind = winrt::Windows::UI::Input::PointerUpdateKind;
         auto p = args.CurrentPoint().Position();
         horizon_xbox_push_pointer_move(p.X * m_scale, p.Y * m_scale);
         uint8_t button;
@@ -288,7 +288,7 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
         horizon_xbox_register_rumble_cb(&rumble);
 
         // LocalFolder is the game's home (saves, options, logs, resources the player uploaded).
-        std::string home = to_utf8(Windows::Storage::ApplicationData::Current().LocalFolder().Path());
+        std::string home = to_utf8(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
         // Resources shipped inside the package, if the package carries them.
         std::string bundled = to_utf8(Package::Current().InstalledLocation().Path()) + "\\resources";
 
