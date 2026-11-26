@@ -40,9 +40,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Rust nightly with rust-src and the UWP target
+      - name: Rust nightly with rust-src (UWP is tier 3, std is built by build-std)
         run: |
-          rustup toolchain install nightly --profile minimal --component rust-src --target $env:TARGET
+          rustup toolchain install nightly --profile minimal --component rust-src
           rustup default nightly
           rustc -Vv
           cargo -V
