@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Horizon for Xbox Series S (UWP, Xbox Dev Mode / sideload).
+
+  - Windows.Xbox device family only: the package installs on a console and nowhere else.
+  - expandedResources: asks for the full game resource budget (all the RAM and CPU a UWP game
+    may have) instead of the small app budget. The console must also be in its *Game* resource
+    mode in Dev Home (see README.md); the manifest alone cannot switch that.
+  - Publisher must equal the subject of the certificate that signs the .msix; the build workflow
+    replaces it with the subject of the self-signed certificate it creates.
+-->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:mp="http://schemas.microsoft.com/appx/2014/phone/manifest"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap5="http://schemas.microsoft.com/appx/manifest/uap/windows10/5"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap uap5 mp rescap">
+
+  <Identity
+    Name="Horizon.XboxSeriesS"
+    Publisher="CN=Horizon"
+    Version="0.4.7.0"
+    ProcessorArchitecture="x64" />
+
+  <mp:PhoneIdentity PhoneProductId="6f1a2c3e-5b7d-4e89-9a0b-1c2d3e4f5a6b" PhonePublisherId="00000000-0000-0000-0000-000000000000" />
+
+  <Properties>
+    <DisplayName>Horizon</DisplayName>
+    <PublisherDisplayName>Horizon</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Xbox" MinVersion="10.0.18362.0" MaxVersionTested="10.0.22621.0" />
+    <PackageDependency Name="Microsoft.VCLibs.140.00" MinVersion="14.0.24217.0"
+                       Publisher="CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US" />
+  </Dependencies>
+
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+
+  <Applications>
+    <Application Id="App" Executable="HorizonXbox.exe" EntryPoint="Horizon.App">
+      <uap:VisualElements
+        DisplayName="Horizon"
+        Description="Minecraft: Java Edition rewritten in Rust, on Xbox Series S"
+        BackgroundColor="#18181B"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png">
+        <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
+        <uap:SplashScreen Image="Assets\SplashScreen.png" BackgroundColor="#18181B" />
+      </uap:VisualElements>
+    </Application>
+  </Applications>
+
+  <Capabilities>
+    <Capability Name="internetClient" />
+    <Capability Name="internetClientServer" />
+    <Capability Name="privateNetworkClientServer" />
+    <rescap:Capability Name="expandedResources" />
+  </Capabilities>
+</Package>

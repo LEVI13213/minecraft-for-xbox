@@ -1,0 +1,327 @@
+// Horizon on Xbox Series S: the C++/WinRT CoreWindow shell around the Rust game.
+//
+// It owns what only a UWP process can do: the CoreApplication view, the window events, the
+// suspend/resume deferral, the Windows.Gaming.Input pad polling and its vibration motors. All
+// of it is forwarded through the C ABI in horizon_xbox.h; the game runs on its own thread.
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <mutex>
+#include <string>
+#include <thread>
+
+#include <winrt/Windows.ApplicationModel.h>
+#include <winrt/Windows.ApplicationModel.Activation.h>
+#include <winrt/Windows.ApplicationModel.Core.h>
+#include <winrt/Windows.Foundation.h>
+#include <winrt/Windows.Foundation.Collections.h>
+#include <winrt/Windows.Gaming.Input.h>
+#include <winrt/Windows.Graphics.Display.h>
+#include <winrt/Windows.Graphics.Display.Core.h>
+#include <winrt/Windows.Storage.h>
+#include <winrt/Windows.System.h>
+#include <winrt/Windows.System.Display.h>
+#include <winrt/Windows.UI.Core.h>
+#include <winrt/Windows.UI.Input.h>
+#include <winrt/Windows.UI.ViewManagement.h>
+
+#include "horizon_xbox.h"
+
+using namespace winrt;
+using namespace winrt::Windows::ApplicationModel;
+using namespace winrt::Windows::ApplicationModel::Core;
+using namespace winrt::Windows::Foundation;
+using namespace winrt::Windows::Gaming::Input;
+using namespace winrt::Windows::UI::Core;
+
+namespace {
+
+// ---------------------------------------------------------------------------------------------
+// Pad: polled on its own thread, the first connected pad is the player's.
+// ---------------------------------------------------------------------------------------------
+
+std::mutex g_pad_lock;
+Gamepad g_pad{nullptr};
+std::atomic<bool> g_running{true};
+std::atomic<bool> g_game_done{false};
+
+std::string to_utf8(hstring const& text) {
+    return winrt::to_string(text);
+}
+
+uint32_t map_buttons(GamepadButtons b) {
+    auto has = [&](GamepadButtons f) { return (b & f) == f; };
+    uint32_t bits = 0;
+    if (has(GamepadButtons::A)) bits |= 1u << 0;
+    if (has(GamepadButtons::B)) bits |= 1u << 1;
+    if (has(GamepadButtons::X)) bits |= 1u << 2;
+    if (has(GamepadButtons::Y)) bits |= 1u << 3;
+    if (has(GamepadButtons::LeftShoulder)) bits |= 1u << 4;
+    if (has(GamepadButtons::RightShoulder)) bits |= 1u << 5;
+    if (has(GamepadButtons::View)) bits |= 1u << 8;
+    if (has(GamepadButtons::Menu)) bits |= 1u << 9;
+    if (has(GamepadButtons::LeftThumbstick)) bits |= 1u << 10;
+    if (has(GamepadButtons::RightThumbstick)) bits |= 1u << 11;
+    if (has(GamepadButtons::DPadUp)) bits |= 1u << 12;
+    if (has(GamepadButtons::DPadDown)) bits |= 1u << 13;
+    if (has(GamepadButtons::DPadLeft)) bits |= 1u << 14;
+    if (has(GamepadButtons::DPadRight)) bits |= 1u << 15;
+    return bits;
+}
+
+// Called by the game thread: the pad's motors, 0..1 each.
+void rumble(float low, float high, float left_trigger, float right_trigger) {
+    std::lock_guard<std::mutex> guard(g_pad_lock);
+    if (!g_pad) return;
+    try {
+        GamepadVibration v{};
+        v.LeftMotor = low;
+        v.RightMotor = high;
+        v.LeftTrigger = left_trigger;
+        v.RightTrigger = right_trigger;
+        g_pad.Vibration(v);
+    } catch (...) {
+        // The pad went away between the check and the call.
+    }
+}
+
+void poll_pad_forever() {
+    init_apartment(apartment_type::multi_threaded);
+    while (g_running.load(std::memory_order_relaxed)) {
+        HorizonXboxGamepadReading out{};
+        try {
+            auto pads = Gamepad::Gamepads();
+            Gamepad chosen{nullptr};
+            {
+                std::lock_guard<std::mutex> guard(g_pad_lock);
+                // Keep the pad in use while it stays connected; else take the first one.
+                bool still_there = false;
+                for (auto const& p : pads) {
+                    if (g_pad && p == g_pad) {
+                        still_there = true;
+                        break;
+                    }
+                }
+                if (!still_there) g_pad = pads.Size() > 0 ? pads.GetAt(0) : Gamepad{nullptr};
+                chosen = g_pad;
+            }
+            if (chosen) {
+                GamepadReading r = chosen.GetCurrentReading();
+                out.connected = 1;
+                out.buttons = map_buttons(r.Buttons);
+                out.left_x = static_cast<float>(r.LeftThumbstickX);
+                out.left_y = static_cast<float>(r.LeftThumbstickY);
+                out.right_x = static_cast<float>(r.RightThumbstickX);
+                out.right_y = static_cast<float>(r.RightThumbstickY);
+                out.left_trigger = static_cast<float>(r.LeftTrigger);
+                out.right_trigger = static_cast<float>(r.RightTrigger);
+            }
+        } catch (...) {
+            out = HorizonXboxGamepadReading{};
+        }
+        horizon_xbox_update_gamepad(out);
+        std::this_thread::sleep_for(std::chrono::milliseconds(4));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The view
+// ---------------------------------------------------------------------------------------------
+
+struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
+    CoreWindow m_window{nullptr};
+    double m_scale{1.0};
+    std::thread m_game;
+    std::thread m_pad;
+    std::atomic<bool> m_suspended{false};
+
+    IFrameworkView CreateView() { return *this; }
+
+    void Initialize(CoreApplicationView const& view) {
+        view.Activated([](auto&&, auto&&) {
+            CoreWindow::GetForCurrentThread().Activate();
+        });
+        CoreApplication::Suspending([this](auto&&, SuspendingEventArgs const& args) {
+            auto deferral = args.SuspendingOperation().GetDeferral();
+            m_suspended = true;
+            horizon_xbox_push_suspend();
+            // The game saves the world and stops its audio on this event; the console gives a
+            // suspending title a few seconds. Wait for the save, then let the console freeze us.
+            std::this_thread::sleep_for(std::chrono::milliseconds(2000));
+            deferral.Complete();
+        });
+        CoreApplication::Resuming([this](auto&&, auto&&) {
+            m_suspended = false;
+            horizon_xbox_push_resume();
+        });
+    }
+
+    // The window's size in raw pixels: what the HDMI output runs at, else DIPs x scale.
+    void size(uint32_t& width, uint32_t& height, double& scale) {
+        auto bounds = m_window.Bounds();
+        double dip_w = bounds.Width > 1.0f ? bounds.Width : 1920.0;
+        double dip_h = bounds.Height > 1.0f ? bounds.Height : 1080.0;
+        scale = 1.0;
+        try {
+            scale = static_cast<double>(
+                Windows::Graphics::Display::DisplayInformation::GetForCurrentView().RawPixelsPerViewPixel());
+        } catch (...) {
+        }
+        if (!(scale > 0.0)) scale = 1.0;
+        width = static_cast<uint32_t>(std::lround(dip_w * scale));
+        height = static_cast<uint32_t>(std::lround(dip_h * scale));
+        try {
+            auto mode = Windows::Graphics::Display::Core::HdmiDisplayInformation::GetForCurrentView()
+                            .GetCurrentDisplayMode();
+            uint32_t hw = mode.ResolutionWidthInRawPixels();
+            uint32_t hh = mode.ResolutionHeightInRawPixels();
+            if (hw >= 640 && hh >= 360) {
+                width = hw;
+                height = hh;
+                scale = static_cast<double>(hw) / dip_w;
+            }
+        } catch (...) {
+        }
+        m_scale = scale;
+    }
+
+    void SetWindow(CoreWindow const& window) {
+        m_window = window;
+
+        try {
+            using namespace Windows::UI::ViewManagement;
+            auto view = ApplicationView::GetForCurrentView();
+            view.SetDesiredBoundsMode(ApplicationViewBoundsMode::UseCoreWindow);
+            view.TryEnterFullScreenMode();
+        } catch (...) {
+        }
+        try {
+            // The pad's B button must not close the app through back navigation.
+            Windows::UI::Core::SystemNavigationManager::GetForCurrentView().BackRequested(
+                [](auto&&, BackRequestedEventArgs const& args) { args.Handled(true); });
+        } catch (...) {
+        }
+        try {
+            Windows::System::Display::DisplayRequest request;
+            request.RequestActive();  // No screen saver while playing with the pad.
+        } catch (...) {
+        }
+
+        uint32_t w = 1920, h = 1080;
+        double scale = 1.0;
+        size(w, h, scale);
+        horizon_xbox_init_window(get_abi(window), w, h, scale);
+
+        window.SizeChanged([this](auto&&, auto&&) {
+            uint32_t w2, h2;
+            double s2;
+            size(w2, h2, s2);
+            horizon_xbox_push_resize(w2, h2, s2);
+        });
+        window.Activated([](auto&&, WindowActivatedEventArgs const& args) {
+            horizon_xbox_push_focus(args.WindowActivationState() != CoreWindowActivationState::Deactivated);
+        });
+        window.VisibilityChanged([](auto&&, VisibilityChangedEventArgs const& args) {
+            horizon_xbox_push_focus(args.Visible());
+        });
+        window.Closed([](auto&&, auto&&) { horizon_xbox_push_close(); });
+
+        window.KeyDown([](auto&&, KeyEventArgs const& args) {
+            auto vk = static_cast<uint32_t>(args.VirtualKey());
+            // 0xC3..0xDA are the pad's own virtual keys: the pad is read through Gamepad.
+            if (vk >= 0xC3 && vk <= 0xDA) return;
+            horizon_xbox_push_key(vk, true, args.KeyStatus().WasKeyDown);
+        });
+        window.KeyUp([](auto&&, KeyEventArgs const& args) {
+            auto vk = static_cast<uint32_t>(args.VirtualKey());
+            if (vk >= 0xC3 && vk <= 0xDA) return;
+            horizon_xbox_push_key(vk, false, false);
+        });
+        window.CharacterReceived([](auto&&, CharacterReceivedEventArgs const& args) {
+            horizon_xbox_push_char(args.KeyCode());
+        });
+
+        window.PointerMoved([this](auto&&, PointerEventArgs const& args) {
+            auto p = args.CurrentPoint().Position();
+            horizon_xbox_push_pointer_move(p.X * m_scale, p.Y * m_scale);
+        });
+        window.PointerPressed([this](auto&&, PointerEventArgs const& args) { pointer_button(args, true); });
+        window.PointerReleased([this](auto&&, PointerEventArgs const& args) { pointer_button(args, false); });
+        window.PointerWheelChanged([](auto&&, PointerEventArgs const& args) {
+            auto props = args.CurrentPoint().Properties();
+            float delta = static_cast<float>(props.MouseWheelDelta()) / 120.0f;
+            if (props.IsHorizontalMouseWheel()) {
+                horizon_xbox_push_pointer_wheel(delta, 0.0f);
+            } else {
+                horizon_xbox_push_pointer_wheel(0.0f, delta);
+            }
+        });
+    }
+
+    void pointer_button(PointerEventArgs const& args, bool pressed) {
+        using Kind = Windows::UI::Input::PointerUpdateKind;
+        auto p = args.CurrentPoint().Position();
+        horizon_xbox_push_pointer_move(p.X * m_scale, p.Y * m_scale);
+        uint8_t button;
+        switch (args.CurrentPoint().Properties().PointerUpdateKind()) {
+            case Kind::LeftButtonPressed:
+            case Kind::LeftButtonReleased: button = 0; break;
+            case Kind::RightButtonPressed:
+            case Kind::RightButtonReleased: button = 1; break;
+            case Kind::MiddleButtonPressed:
+            case Kind::MiddleButtonReleased: button = 2; break;
+            case Kind::XButton1Pressed:
+            case Kind::XButton1Released: button = 3; break;
+            case Kind::XButton2Pressed:
+            case Kind::XButton2Released: button = 4; break;
+            default: return;
+        }
+        horizon_xbox_push_pointer_button(button, pressed);
+    }
+
+    void Load(hstring const&) {}
+
+    void Run() {
+        auto window = CoreWindow::GetForCurrentThread();
+        window.Activate();
+
+        horizon_xbox_register_rumble_cb(&rumble);
+
+        // LocalFolder is the game's home (saves, options, logs, resources the player uploaded).
+        std::string home = to_utf8(Windows::Storage::ApplicationData::Current().LocalFolder().Path());
+        // Resources shipped inside the package, if the package carries them.
+        std::string bundled = to_utf8(Package::Current().InstalledLocation().Path()) + "\\resources";
+
+        m_pad = std::thread(poll_pad_forever);
+        m_game = std::thread([home, bundled]() {
+            init_apartment(apartment_type::multi_threaded);
+            horizon_xbox_main(home.c_str(), bundled.c_str());
+            g_game_done = true;
+            // The game ended (quit from its menu): close the app.
+            CoreApplication::Exit();
+        });
+
+        window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
+
+        horizon_xbox_push_close();
+        g_running = false;
+        if (m_pad.joinable()) m_pad.join();
+        // The close request makes the game save and leave; give it a few seconds, then go.
+        for (int i = 0; i < 100 && !g_game_done.load(); ++i) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        }
+        if (m_game.joinable()) {
+            if (g_game_done.load()) m_game.join(); else m_game.detach();
+        }
+    }
+
+    void Uninitialize() {}
+};
+
+}  // namespace
+
+int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    init_apartment(apartment_type::single_threaded);
+    CoreApplication::Run(make<App>());
+    return 0;
+}

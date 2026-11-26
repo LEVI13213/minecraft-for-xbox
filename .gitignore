@@ -1,0 +1,53 @@
+/.local/
+/target/
+**/__pycache__/
+*.py[cod]
+/.venv/
+# Downloaded/decompiled game content and private profiling artifacts.
+*.jar
+*.class
+*.jfr
+*.hprof
+/decompiled/
+/minecraft/
+/assets/
+# Xbox port: your own extracted Minecraft textures and sounds (tools/xbox_asset_tool.py).
+/xbox-assets/
+/packaging/xbox/out/
+/packaging/xbox/obj/
+/packaging/xbox/packages/
+/packaging/xbox/layout/
+/packaging/xbox/*.msix
+/packaging/xbox/*.pfx
+/packaging/xbox/*.cer
+/run/
+/logs/
+/dist/
+/mods/horizon/build/
+/saves/
+/backups/
+/tools/logs/
+.DS_Store
+# What the client writes to its working directory when run from the repo root.
+/options.txt
+/debug-profile.json
+/horizon.txt
+/horizon-graphics.txt
+/horizon-controller.txt
+/horizon-extras.txt
+/horizon-player.txt
+/servers.dat
+/screenshots/
+/.horizon-cache/
+/crash-reports/
+/debug/
+
+# Release-only compiled original exporter bundle.
+/exporters/
+
+# Android release signing keys: never commit.
+*.jks
+*.keystore
+.horizon-keys/
+/mods/hello-android/target/
+/mods/hello-android/Cargo.lock

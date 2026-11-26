@@ -1,0 +1,161 @@
+name: build
+# Builds Horizon for Xbox Series S (UWP, x86_64-uwp-windows-msvc) on a Windows runner:
+#   1. the Rust game as a staticlib (nightly + build-std, the UWP target is tier 3 and ships no std),
+#   2. the C++/WinRT CoreWindow shell (packaging/xbox) linked with it,
+#   3. a signed .msix you install through the Xbox Device Portal (Dev Mode).
+# The result is the artifact "horizon-xbox-msix" (the .msix and the .cer to trust it).
+# It contains none of Mojang's files: the player adds their own resources (see README.md).
+on:
+  # Every push and pull request builds the package; "Run workflow" lets you pick the version;
+  # a tag like v0.4.7 also attaches the .msix to that tag's GitHub release.
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version, four numbers (e.g. 0.4.7.0)
+        default: 0.4.7.0
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write # only used to attach the package to a tag's release
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  TARGET: x86_64-uwp-windows-msvc
+  PACKAGE_VERSION: ${{ inputs.version || '0.4.7.0' }}
+
+jobs:
+  msix:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust nightly with rust-src and the UWP target
+        run: |
+          rustup toolchain install nightly --profile minimal --component rust-src --target $env:TARGET
+          rustup default nightly
+          rustc -Vv
+          cargo -V
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: xbox-uwp
+          workspaces: ". -> target"
+
+      - name: UWP build tools (Visual Studio UWP + C++ workload, Windows SDK)
+        run: |
+          $installer = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vs_installer.exe"
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          Write-Host "Visual Studio: $vs"
+          $args = @(
+            'modify', '--installPath', "`"$vs`"", '--quiet', '--norestart', '--noUpdateInstaller',
+            '--add', 'Microsoft.VisualStudio.Workload.Universal',
+            '--add', 'Microsoft.VisualStudio.ComponentGroup.UWP.VC',
+            '--add', 'Microsoft.VisualStudio.ComponentGroup.UWP.VC.BuildTools',
+            '--add', 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64',
+            '--add', 'Microsoft.VisualStudio.Component.Windows11SDK.22621',
+            '--includeRecommended'
+          )
+          $p = Start-Process -FilePath $installer -ArgumentList $args -Wait -PassThru -NoNewWindow
+          Write-Host "vs_installer exit code: $($p.ExitCode)"
+          # 3010 = installed, reboot suggested; not needed here.
+          if ($p.ExitCode -ne 0 -and $p.ExitCode -ne 3010) { exit $p.ExitCode }
+
+      - name: Build the Rust staticlib (horizon-xbox)
+        run: |
+          # Rust's UWP target has no prebuilt std: build-std compiles it. The note with the
+          # native libraries the staticlib needs is what the C++ link line must carry.
+          cargo rustc -p horizon-xbox --release --target $env:TARGET `
+            -Z build-std=std,panic_abort `
+            -- --print native-static-libs 2>&1 | Tee-Object -FilePath cargo-xbox.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $line = Select-String -Path cargo-xbox.log -Pattern 'native-static-libs:' | Select-Object -Last 1
+          if (-not $line) { throw 'cargo did not print native-static-libs' }
+          $libs = ($line.Line -replace '^.*native-static-libs:\s*', '').Trim() -split '\s+' |
+            Where-Object { $_ -match '\.lib$' -and $_ -ne 'msvcrt.lib' } | Select-Object -Unique
+          $joined = ($libs -join ';')
+          Write-Host "native libs: $joined"
+          "RUST_NATIVE_LIBS=$joined" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          $lib = Get-ChildItem -Recurse -Path "target/$env:TARGET/release" -Filter horizon_xbox.lib | Select-Object -First 1
+          if (-not $lib) { throw 'horizon_xbox.lib was not produced' }
+          "RUST_LIB_DIR=$($lib.DirectoryName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Build the C++/WinRT shell
+        run: |
+          $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
+          Write-Host "MSBuild: $msbuild"
+          nuget restore packaging/xbox/packages.config -PackagesDirectory packaging/xbox/packages
+          & $msbuild packaging/xbox/HorizonXbox.vcxproj `
+            /p:Configuration=Release /p:Platform=x64 `
+            "/p:RustLibDir=$env:RUST_LIB_DIR" "/p:RustNativeLibs=$env:RUST_NATIVE_LIBS" `
+            /m /nologo /verbosity:minimal
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path packaging/xbox/out/Release/HorizonXbox.exe)) { throw 'HorizonXbox.exe missing' }
+
+      - name: Self-signed certificate
+        run: |
+          # The manifest's Publisher must equal the certificate subject.
+          $subject = 'CN=Horizon'
+          $cert = New-SelfSignedCertificate -Type Custom -Subject $subject `
+            -KeyUsage DigitalSignature -FriendlyName 'Horizon Xbox dev' `
+            -CertStoreLocation 'Cert:\CurrentUser\My' `
+            -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3', '2.5.29.19={text}')
+          $pwd = ConvertTo-SecureString -String ([guid]::NewGuid().ToString()) -Force -AsPlainText
+          Export-PfxCertificate -Cert $cert -FilePath packaging/xbox/horizon-dev.pfx -Password $pwd | Out-Null
+          Export-Certificate -Cert $cert -FilePath packaging/xbox/horizon-dev.cer | Out-Null
+          "PFX_PASSWORD_PLAIN=$([System.Net.NetworkCredential]::new('', $pwd).Password)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CERT_SUBJECT=$subject" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Lay out and pack the .msix
+        run: |
+          $layout = 'packaging/xbox/layout'
+          Remove-Item -Recurse -Force $layout -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force $layout | Out-Null
+          Copy-Item packaging/xbox/out/Release/HorizonXbox.exe $layout
+          Copy-Item -Recurse packaging/xbox/Assets "$layout/Assets"
+          # The manifest with this build's version and the certificate's subject.
+          $m = Get-Content packaging/xbox/Package.appxmanifest -Raw
+          # (?<![A-Za-z]) keeps MinVersion=, MaxVersionTested= and the xml version= untouched (-creplace: case-sensitive).
+          $m = $m -creplace '(?<![A-Za-z])Version="[0-9.]+"', "Version=`"$env:PACKAGE_VERSION`""
+          $m = $m -creplace 'Publisher="CN=Horizon"', "Publisher=`"$env:CERT_SUBJECT`""
+          Set-Content -Path "$layout/AppxManifest.xml" -Value $m -Encoding utf8
+
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeappx = Get-ChildItem -Path $kits -Recurse -Filter makeappx.exe | Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          $signtool = Get-ChildItem -Path $kits -Recurse -Filter signtool.exe | Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          Write-Host "makeappx: $($makeappx.FullName)"
+          New-Item -ItemType Directory -Force dist | Out-Null
+          & $makeappx.FullName pack /o /d $layout /p dist/Horizon-Xbox-$env:PACKAGE_VERSION-x64.msix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $signtool.FullName sign /fd SHA256 /f packaging/xbox/horizon-dev.pfx /p $env:PFX_PASSWORD_PLAIN `
+            dist/Horizon-Xbox-$env:PACKAGE_VERSION-x64.msix
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item packaging/xbox/horizon-dev.cer dist/horizon-dev.cer
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - name: Upload the package
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-xbox-msix
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach to the release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
