@@ -64,7 +64,7 @@
     <Link>
       <SubSystem>Windows</SubSystem>
       <GenerateWindowsMetadata>false</GenerateWindowsMetadata>
-      <AdditionalLibraryDirectories>$(RustLibDir);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalLibraryDirectories>$(RustLibDir);$(RustExtraLibDirs);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
       <AdditionalDependencies>horizon_xbox.lib;$(RustNativeLibs);WindowsApp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <!-- Rust's std and the CRT both define a few symbols; the first definition wins. -->
       <AdditionalOptions>%(AdditionalOptions) /FORCE:MULTIPLE</AdditionalOptions>
