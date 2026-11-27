@@ -96,8 +96,11 @@
           Condition="Exists('packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.targets')" />
   <!-- The C++/WinRT NuGet package normally hooks its projection into Microsoft.Cpp.targets'
        BeforeClCompileTargets extension point, but that point is consumed before this project imports
-       the package (the package is imported after Microsoft.Cpp.targets above). Run it explicitly. -->
-  <Target Name="GenerateCppWinRTProjections" BeforeTargets="ClCompile" DependsOnTargets="CppWinRTMakeProjections" />
+       the package (the package is imported after Microsoft.Cpp.targets above), so cppwinrt.exe never
+       runs and App.g.h/module.g.cpp are missing.  Hook it explicitly: after Midl (the merged WinMD
+       exists by then) and again right before ClCompile. -->
+  <Target Name="GenerateCppWinRTProjectionsAfterMidl" AfterTargets="Midl" DependsOnTargets="CppWinRTMakeProjections" />
+  <Target Name="GenerateCppWinRTProjectionsBeforeCompile" BeforeTargets="ClCompile" DependsOnTargets="CppWinRTMakeProjections" />
   <!-- App content: everything under xbox-assets/resources goes to out/<config>/resources, and the
        workflow packs that folder into the .msix. At run time the shell hands the game
        Package::Current().InstalledLocation()\resources. robocopy: 28,000 small files are slow with Copy. -->

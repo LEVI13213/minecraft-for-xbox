@@ -21,6 +21,6 @@ Write-Host "extra lib dirs: $($extra -join ' | ')"
 # Environment variables become MSBuild properties without any ';' parsing of a command line.
 $env:RustNativeLibs = $NativeLibs
 $env:RustExtraLibDirs = ($extra -join ';')
-& $msbuild packaging/xbox/HorizonXbox.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:RustLibDir=$LibDir" /m /nologo /verbosity:minimal
+& $msbuild packaging/xbox/HorizonXbox.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:RustLibDir=$LibDir" /p:CppWinRTVerbosity=high /m /nologo /verbosity:normal
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 if (-not (Test-Path packaging/xbox/out/Release/HorizonXbox.exe)) { throw 'HorizonXbox.exe missing' }
