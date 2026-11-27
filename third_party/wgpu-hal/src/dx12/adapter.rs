@@ -1405,6 +1405,15 @@ impl crate::Adapter for super::Adapter {
 }
 
 fn get_adapter_pci_info(vendor_id: u32, device_id: u32) -> String {
+    // setupapi is a desktop API. A UWP app runs in an AppContainer, where the call is refused -
+    // and on the console a blocked call is reason enough to take the title down mid-startup, with
+    // nothing logged. There is one adapter behind a UWP CoreWindow anyway, so its bus id is not
+    // worth the call.
+    if cfg!(target_vendor = "uwp") {
+        let _ = (vendor_id, device_id);
+        return String::new();
+    }
+
     // SAFETY: SetupDiGetClassDevsW is called with valid parameters
     let device_info_set = unsafe {
         match SetupDiGetClassDevsW(Some(&GUID_DEVCLASS_DISPLAY), None, None, DIGCF_PRESENT) {

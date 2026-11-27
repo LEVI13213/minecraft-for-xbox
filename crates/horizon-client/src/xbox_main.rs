@@ -55,6 +55,44 @@ fn resolve_resources(explicit: Option<&Path>, home: &Path) -> PathBuf {
     explicit.map(Path::to_path_buf).unwrap_or(local_res)
 }
 
+/// Writes a panic straight into `LocalState\panic.log`, past the buffered log.
+///
+/// The UWP std is built with `-Z build-std=std,panic_abort` (no unwinding tables on this tier-3
+/// target), so a panic aborts and the process is gone the moment this hook returns. The game's
+/// logger hands records to a writer thread, so anything it queued for the panic itself is lost;
+/// this file is written and flushed here, before the abort.
+fn install_direct_panic_log(home: &Path) {
+    let path = home.join("panic.log");
+    std::panic::set_hook(Box::new(move |info| {
+        use std::io::Write as _;
+
+        let location = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown location>".to_string());
+        let message = if let Some(text) = info.payload().downcast_ref::<&str>() {
+            (*text).to_string()
+        } else if let Some(text) = info.payload().downcast_ref::<String>() {
+            text.clone()
+        } else {
+            "<non-string panic payload>".to_string()
+        };
+        let text = format!(
+            "panic at {location}: {message}\nthread: {}\nbacktrace:\n{}\n",
+            std::thread::current().name().unwrap_or("<unnamed>"),
+            std::backtrace::Backtrace::force_capture()
+        );
+        if let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            let _ = file.write_all(text.as_bytes());
+            let _ = file.flush();
+        }
+    }));
+}
+
 /// Registers the active UWP `CoreWindow` (`IUnknown*` ABI pointer) before starting the game loop.
 #[unsafe(no_mangle)]
 pub extern "C" fn horizon_xbox_init_window(
@@ -178,6 +216,7 @@ pub extern "C" fn horizon_xbox_main(
         home.display(),
         resources.display()
     );
+    install_direct_panic_log(&home);
     crash::install(home.clone(), "client");
 
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(game::run_with)) {
