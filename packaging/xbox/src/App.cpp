@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -37,6 +38,54 @@ using namespace winrt::Windows::Gaming::Input;
 using namespace winrt::Windows::UI::Core;
 
 namespace {
+
+// ---------------------------------------------------------------------------------------------
+// Breadcrumbs in LocalState\horizon-xbox-shell.log.
+//
+// A UWP app that dies before its view runs is reported by the console only as
+// E_APPLICATION_ACTIVATION_EXEC_FAILURE (0x8027025B, "failed to launch the application"), with no
+// hint of where it stopped. The log is readable from the console's file API
+// (/api/filesystem/apps/file?knownfolderid=LocalAppData&path=\LocalState), so every step of the
+// startup writes a line here. The game writes its own log beside it.
+// ---------------------------------------------------------------------------------------------
+
+std::mutex g_log_lock;
+std::wstring g_log_path;
+
+std::wstring wide(winrt::hstring const& text) { return std::wstring(text.c_str()); }
+std::wstring wide(std::string const& utf8) { return std::wstring(winrt::to_hstring(utf8).c_str()); }
+
+std::wstring local_state_dir() {
+    try {
+        return std::wstring(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
+    } catch (...) {
+        return {};
+    }
+}
+
+void shell_log(std::wstring const& line) {
+    std::lock_guard<std::mutex> guard(g_log_lock);
+    if (g_log_path.empty()) {
+        auto dir = local_state_dir();
+        if (dir.empty()) return;
+        g_log_path = dir + L"\\horizon-xbox-shell.log";
+    }
+    if (FILE* file = ::_wfopen(g_log_path.c_str(), L"a, ccs=UTF-8")) {
+        std::fputws(line.c_str(), file);
+        std::fputws(L"\n", file);
+        std::fclose(file);
+    }
+}
+
+std::wstring hex(winrt::hresult code) {
+    wchar_t buffer[16]{};
+    swprintf(buffer, 16, L"0x%08X", static_cast<uint32_t>(code.value));
+    return buffer;
+}
+
+void shell_log_hresult(std::wstring const& what, winrt::hresult_error const& error) {
+    shell_log(what + L" failed: " + hex(error.code()) + L" " + wide(error.message()));
+}
 
 // ---------------------------------------------------------------------------------------------
 // Pad: polled on its own thread, the first connected pad is the player's.
@@ -142,6 +191,7 @@ struct AppView : implements<AppView, IFrameworkView> {
     std::atomic<bool> m_suspended{false};
 
     void Initialize(CoreApplicationView const& view) {
+        shell_log(L"AppView::Initialize");
         view.Activated([](auto&&, auto&&) {
             CoreWindow::GetForCurrentThread().Activate();
         });
@@ -191,6 +241,7 @@ struct AppView : implements<AppView, IFrameworkView> {
 
     void SetWindow(CoreWindow const& window) {
         m_window = window;
+        shell_log(L"AppView::SetWindow");
 
         try {
             using namespace winrt::Windows::UI::ViewManagement;
@@ -288,16 +339,19 @@ struct AppView : implements<AppView, IFrameworkView> {
     void Run() {
         auto window = CoreWindow::GetForCurrentThread();
         window.Activate();
+        shell_log(L"AppView::Run: view started");
 
         horizon_xbox_register_rumble_cb(&rumble);
 
         // LocalFolder is the game's home (saves, options, logs, resources the player uploaded).
         std::string home = to_utf8(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
+        shell_log(L"AppView::Run: LocalState = " + wide(home));
         // The game data is app content of the .msix: read straight from the install folder
         // (read-only, always allowed for the app's own package), no copying to LocalState or USB.
         std::string bundled;
         try {
             bundled = to_utf8(winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path()) + "\\resources";
+            shell_log(L"AppView::Run: bundled resources = " + wide(bundled));
         } catch (winrt::hresult_error const&) {
             // Unpackaged run (debugging): the game then looks into LocalState\resources.
         }
@@ -305,11 +359,14 @@ struct AppView : implements<AppView, IFrameworkView> {
         m_pad = std::thread(poll_pad_forever);
         m_game = std::thread([home, bundled]() {
             init_apartment(apartment_type::multi_threaded);
+            shell_log(L"game thread: horizon_xbox_main entered");
             horizon_xbox_main(home.c_str(), bundled.c_str());
+            shell_log(L"game thread: horizon_xbox_main returned");
             g_game_done = true;
             // The game ended (quit from its menu): close the app.
             CoreApplication::Exit();
         });
+        shell_log(L"AppView::Run: game thread started");
 
         window.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessUntilQuit);
 
@@ -346,8 +403,26 @@ namespace winrt::Horizon::factory_implementation {
     struct App : AppT<App, implementation::App> {};
 }
 
+// The component projection's per-class source. It defines winrt_make_Horizon_App() (what module.g.cpp
+// calls for EntryPoint="Horizon.App") and the projected winrt::Horizon::App constructor used by
+// wWinMain. cppwinrt writes it with no includes of its own - it belongs at the end of the class's
+// implementation file, after the class it instantiates - so it is included here instead of being
+// compiled on its own (that is what cppwinrt does for XamlMetaDataProvider.g.cpp, too).
+#include "App.g.cpp"
+
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-    init_apartment(apartment_type::single_threaded);
-    CoreApplication::Run(winrt::Horizon::App{});
+    // The multithreaded apartment, before anything touches CoreApplication: ICoreApplication::Run
+    // (which is what CoreApplication::Run calls) needs it. In a single-threaded apartment Run fails,
+    // the view never starts, and the console reports the launch as E_APPLICATION_ACTIVATION_EXEC_FAILURE
+    // (0x8027025B) without saying why.
+    winrt::init_apartment(winrt::apartment_type::multi_threaded);
+    shell_log(L"wWinMain: multithreaded apartment ready");
+    try {
+        CoreApplication::Run(winrt::Horizon::App{});
+    } catch (winrt::hresult_error const& error) {
+        shell_log_hresult(L"wWinMain: CoreApplication::Run", error);
+        return 1;
+    }
+    shell_log(L"wWinMain: CoreApplication::Run returned");
     return 0;
 }

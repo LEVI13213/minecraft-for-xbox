@@ -104,9 +104,16 @@
        the package (the package is imported after Microsoft.Cpp.targets above), so cppwinrt.exe never
        runs.  Drive it explicitly, and only once the merged WinMD exists
        (CppWinRTMakeComponentProjection silently does nothing and writes an empty response file while
-       mdmerge has not produced $(CppWinRTMergedDir) yet).  The component projection also emits
-       per-class sources under sources\ that define winrt_make_Horizon_App and the projected
-       constructor, so compile everything the projection produced. -->
+       mdmerge has not produced $(CppWinRTMergedDir) yet).
+
+       What cppwinrt then leaves in $(GeneratedFilesDir):
+         module.g.cpp  - the module's activation (WINRT_GetActivationFactory ...): compiled as its own
+                         translation unit, it includes winrt/base.h itself.
+         App.g.h/.g.cpp - the App runtime class of App.idl.  App.g.cpp has no includes at all (it is
+                         written to be pulled into the class's implementation file, exactly like
+                         cppwinrt's own XamlMetaDataProvider.g.cpp wrapper does), so src\App.cpp
+                         #includes it instead of compiling it on its own.  sources\App.h/.cpp are
+                         hint templates with a static_assert(false) and must never be compiled. -->
   <Target Name="GenerateCppWinRTProjections" AfterTargets="CppWinRTMergeProjectWinMDInputs" BeforeTargets="ClCompile"
           DependsOnTargets="CppWinRTMergeProjectWinMDInputs;CppWinRTMakeProjections">
     <!-- Belt and braces: if the package's component projection still did not produce module.g.cpp,
@@ -116,13 +123,9 @@
     </ItemGroup>
     <Exec Condition="!Exists('$(GeneratedFilesDir)module.g.cpp')"
           Command="$(CppWinRTPath)cppwinrt -overwrite -name $(RootNamespace) -pch . -prefix -comp &quot;$(GeneratedFilesDir)sources&quot; -opt @(_HorizonMergedWinMD->'-in &quot;%(FullPath)&quot;',' ') @(CppWinRTPlatformWinMDReferences->'-ref &quot;%(WinMDPath)&quot;',' ') -out &quot;$(GeneratedFilesDir).&quot;" />
-    <ItemGroup>
-      <_HorizonGeneratedSources Remove="@(_HorizonGeneratedSources)" />
-      <_HorizonGeneratedSources Include="$(GeneratedFilesDir)*.g.cpp" Exclude="$(GeneratedFilesDir)module.g.cpp" />
-      <ClCompile Include="@(_HorizonGeneratedSources)" />
-    </ItemGroup>
-    <Message Importance="high" Text="CppWinRT projection: extra generated sources: @(_HorizonGeneratedSources)" />
     <Error Condition="!Exists('$(GeneratedFilesDir)module.g.cpp')" Text="C++/WinRT component projection did not generate module.g.cpp in $(GeneratedFilesDir)" />
+    <Error Condition="!Exists('$(GeneratedFilesDir)App.g.h')" Text="C++/WinRT component projection did not generate App.g.h in $(GeneratedFilesDir)" />
+    <Message Importance="high" Text="CppWinRT projection ready: $(GeneratedFilesDir)module.g.cpp, App.g.h, App.g.cpp" />
   </Target>
   <!-- App content: everything under xbox-assets/resources goes to out/<config>/resources, and the
        workflow packs that folder into the .msix. At run time the shell hands the game
