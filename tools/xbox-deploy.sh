@@ -5,7 +5,8 @@
 #   XBOX=192.168.2.88 tools/xbox-deploy.sh install dist/Horizon-Xbox-0.4.8.0-x64.msix [cert.cer]
 #   XBOX=192.168.2.88 tools/xbox-deploy.sh launch
 #   XBOX=192.168.2.88 tools/xbox-deploy.sh logs [NAME]   list LocalState, or print one file
-#   XBOX=192.168.2.88 tools/xbox-deploy.sh stop
+#   XBOX=<console> tools/xbox-deploy.sh stop
+#   XBOX=<console> tools/xbox-deploy.sh uninstall
 #
 # The portal is HTTPS on port 11443 with the console's own certificate (curl -k). Reads need no
 # credentials on this console; writes need the CSRF-Token cookie echoed in X-CSRF-Token.
@@ -111,6 +112,16 @@ $(found)
 EOF
   portal DELETE "/api/taskmanager/app?package=$(b64 "$full")&forcestop=yes" >/dev/null
   echo "stop: $(cat "$STATUS") $(cat "$BODY")"
+  ;;
+uninstall)
+  # Frees the previous package before installing a new one: the console answers an install with
+  # 0x80070070 ("There is not enough space on the disk") when the old copy is still there.
+  read -r full _ <<EOF
+$(found)
+EOF
+  [ -n "${full:-}" ] || { echo "$NAME is not installed" >&2; exit 1; }
+  portal DELETE "/api/app/packagemanager/package?package=$full" >/dev/null
+  echo "uninstall: $(cat "$STATUS") $(cat "$BODY")"
   ;;
 logs)
   read -r full _ <<EOF
