@@ -89,13 +89,16 @@ void shell_log_hresult(std::wstring const& what, winrt::hresult_error const& err
 }
 
 // ---------------------------------------------------------------------------------------------
-// Native exception breadcrumbs.
+// Native fault breadcrumbs on the game thread.
 //
 // A UWP app that faults (an access violation, a fast-fail from the CRT or the allocator, a
 // breakpoint from abort()) dies with no managed trace and no crash report: the console only
-// reports the activation as failed, and nothing the Rust side logs survives the abort. The
-// filter writes the faulting code, address and module into horizon-xbox-shell.log before the
-// process goes, so a silent death becomes a line to read.
+// reports the activation as failed, and nothing the Rust side logged survives it (its logger
+// hands records to a writer thread, and panic_abort kills the process the moment the hook
+// returns). The exception-handler APIs (AddVectoredExceptionHandler, SetUnhandledExceptionFilter)
+// are desktop-only header surface, but structured exception handling itself is always there:
+// this wraps the game entry in __try/__except and writes the faulting code, address and module
+// into horizon-xbox-shell.log before the process goes, so a silent death becomes a line to read.
 // ---------------------------------------------------------------------------------------------
 std::wstring module_of(void* address) {
     HMODULE module = nullptr;
@@ -111,41 +114,81 @@ std::wstring module_of(void* address) {
     return L"?";
 }
 
-void log_native_exception(wchar_t const* what, EXCEPTION_POINTERS* info) {
-    auto* record = info != nullptr ? info->ExceptionRecord : nullptr;
-    if (record == nullptr) {
-        shell_log(std::wstring(what) + L": no exception record");
-        return;
-    }
+void log_exception(wchar_t const* what, unsigned int code, void* address) {
     wchar_t line[768];
     swprintf(
         line,
         768,
         L"%s: code 0x%08X at %p in %s (thread %lu)",
         what,
-        static_cast<unsigned>(record->ExceptionCode),
-        record->ExceptionAddress,
-        module_of(record->ExceptionAddress).c_str(),
+        code,
+        address,
+        module_of(address).c_str(),
         ::GetCurrentThreadId());
     shell_log(line);
 }
 
+int game_exception_filter(unsigned int code, EXCEPTION_POINTERS* info) {
+    void* address = info != nullptr && info->ExceptionRecord != nullptr
+                        ? info->ExceptionRecord->ExceptionAddress
+                        : nullptr;
+    log_exception(L"!!! exception on the game thread", code, address);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// Only pointers cross this boundary: __try cannot appear in a function that also needs object
+// unwinding (C2712), and the C ABI entry takes nothing but two strings.
+void run_game(const char* home, const char* bundled) {
+    __try {
+        horizon_xbox_main(home, bundled);
+    } __except (game_exception_filter(GetExceptionCode(), GetExceptionInformation())) {
+    }
+}
+
+typedef LONG(WINAPI* HorizonVectoredHandler)(EXCEPTION_POINTERS*);
+
+// A graphics driver probes with faults it handles itself, and each probe arrives here first; the
+// cap keeps a flood of those from filling the log or slowing the start down. The fatal fault is
+// the last line either way.
+std::atomic<int> g_exceptions_logged{0};
+
 LONG WINAPI horizon_vectored_handler(EXCEPTION_POINTERS* info) {
-    // 0xE06D7363 is a C++ exception (WinRT uses it for every failed call) and 0x40080201 the
-    // WinRT originate-error record: both are ordinary control flow, not a crash.
-    DWORD code = info != nullptr && info->ExceptionRecord != nullptr
-                     ? info->ExceptionRecord->ExceptionCode
-                     : 0;
+    if (info == nullptr || info->ExceptionRecord == nullptr) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    // 0xE06D7363 is a C++ exception (WinRT raises one for every failed call) and 0x40080201 the
+    // WinRT originate-error record: ordinary control flow, not a crash.
+    DWORD code = info->ExceptionRecord->ExceptionCode;
     if (code == 0xE06D7363 || code == 0x40080201) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
-    log_native_exception(L"!!! native exception (first chance)", info);
+    if (g_exceptions_logged.fetch_add(1) < 64) {
+        log_exception(
+            L"!!! native exception (first chance)",
+            code,
+            info->ExceptionRecord->ExceptionAddress);
+    }
     return EXCEPTION_CONTINUE_SEARCH;
 }
 
-LONG WINAPI horizon_unhandled_handler(EXCEPTION_POINTERS* info) {
-    log_native_exception(L"!!! unhandled exception (the process is going down)", info);
-    return EXCEPTION_EXECUTE_HANDLER;
+// The UWP headers do not declare AddVectoredExceptionHandler (desktop-only surface), so it is
+// resolved by name. A vector, unlike the __try/__except above, sees faults on every thread,
+// including the ones the game spawns itself.
+void install_vectored_handler() {
+    HMODULE kernelbase = ::GetModuleHandleW(L"kernelbase.dll");
+    if (kernelbase == nullptr) {
+        shell_log(L"no kernelbase.dll: faults on other threads will not be logged");
+        return;
+    }
+    auto add = reinterpret_cast<void*(WINAPI*)(unsigned long, HorizonVectoredHandler)>(
+        ::GetProcAddress(kernelbase, "AddVectoredExceptionHandler"));
+    if (add == nullptr) {
+        shell_log(L"AddVectoredExceptionHandler is not exported: only the game thread is covered");
+        return;
+    }
+    void* installed = add(1, &horizon_vectored_handler);
+    shell_log(installed != nullptr ? L"vectored exception handler installed"
+                                  : L"vectored exception handler refused");
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -421,7 +464,7 @@ struct AppView : implements<AppView, IFrameworkView> {
         m_game = std::thread([home, bundled]() {
             init_apartment(apartment_type::multi_threaded);
             shell_log(L"game thread: horizon_xbox_main entered");
-            horizon_xbox_main(home.c_str(), bundled.c_str());
+            run_game(home.c_str(), bundled.c_str());
             shell_log(L"game thread: horizon_xbox_main returned");
             g_game_done = true;
             // The game ended (quit from its menu): close the app.
@@ -478,8 +521,7 @@ int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // (0x8027025B) without saying why.
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     shell_log(L"wWinMain: multithreaded apartment ready");
-    ::AddVectoredExceptionHandler(1, &horizon_vectored_handler);
-    ::SetUnhandledExceptionFilter(&horizon_unhandled_handler);
+    install_vectored_handler();
     try {
         CoreApplication::Run(winrt::Horizon::App{});
     } catch (winrt::hresult_error const& error) {
