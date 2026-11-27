@@ -2369,6 +2369,7 @@ async fn open_backend(
         ))
     };
     let instance = open(wgpu::Dx12Compiler::Fxc);
+    log::info!("Horizon renderer: {name}: instance ready");
     let surface = if offscreen {
         None
     } else {
@@ -2377,9 +2378,17 @@ async fn open_backend(
             Err(e) => return Err(NoDevice::Failed(format!("{name} surface: {e}"))),
         }
     };
+    log::info!(
+        "Horizon renderer: {name}: surface {}",
+        if surface.is_some() { "ready" } else { "not needed" }
+    );
     // Every adapter the backend offers goes in the log, so a report shows which one ran when
     // a phone renders slowly (a GPU idle while the CPU works).
     let offered = instance.enumerate_adapters(backends).await;
+    log::info!(
+        "Horizon renderer: {name}: {} adapter(s) enumerated",
+        offered.len()
+    );
     for adapter in &offered {
         let info = adapter.get_info();
         log::info!(

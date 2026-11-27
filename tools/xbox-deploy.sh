@@ -65,8 +65,33 @@ for p in data.get("InstalledPackages", []):
 PY
 }
 
-localstate() { # $1 = full name
-  printf 'knownfolderid=LocalAppData&packagefullname=%s&path=%%5CLocalState' "$1"
+localstate_at() { # $1 = full name, $2 = path under the package's LocalAppData
+  printf 'knownfolderid=LocalAppData&packagefullname=%s&path=%%5C%s' "$1" "$2"
+}
+
+localstate() { localstate_at "$1" LocalState; }
+
+# The game's own log: the newest rolled archive (LocalState\logs\<date>-N.log.gz) if any, else the
+# live logs\latest.log.
+gamelog() { # $1 = full name
+  portal GET "/api/filesystem/apps/files?$(localstate_at "$1" 'LocalState%5Clogs')" >/dev/null
+  name=$(python3 - "$BODY" <<'PY'
+import json, sys
+items = json.load(open(sys.argv[1])).get("Items", [])
+logs = sorted(i["Name"] for i in items if i["Name"].endswith(".log.gz"))
+if logs:
+    print(logs[-1])
+elif any(i["Name"] == "latest.log" for i in items):
+    print("latest.log")
+PY
+)
+  [ -n "$name" ] || { echo "no logs in LocalState\\logs" >&2; return 1; }
+  echo "== $name =="
+  curl -sk -m 60 -o "$WORK/$name" "$BASE/api/filesystem/apps/file?$(localstate_at "$1" 'LocalState%5Clogs')&filename=$name"
+  case $name in
+    *.gz) gunzip -c "$WORK/$name" ;;
+    *) cat "$WORK/$name" ;;
+  esac
 }
 
 case ${1:-} in
@@ -122,6 +147,13 @@ EOF
   [ -n "${full:-}" ] || { echo "$NAME is not installed" >&2; exit 1; }
   portal DELETE "/api/app/packagemanager/package?package=$full" >/dev/null
   echo "uninstall: $(cat "$STATUS") $(cat "$BODY")"
+  ;;
+gamelog)
+  read -r full _ <<EOF
+$(found)
+EOF
+  [ -n "${full:-}" ] || { echo "$NAME is not installed" >&2; exit 1; }
+  gamelog "$full"
   ;;
 logs)
   read -r full _ <<EOF

@@ -89,6 +89,66 @@ void shell_log_hresult(std::wstring const& what, winrt::hresult_error const& err
 }
 
 // ---------------------------------------------------------------------------------------------
+// Native exception breadcrumbs.
+//
+// A UWP app that faults (an access violation, a fast-fail from the CRT or the allocator, a
+// breakpoint from abort()) dies with no managed trace and no crash report: the console only
+// reports the activation as failed, and nothing the Rust side logs survives the abort. The
+// filter writes the faulting code, address and module into horizon-xbox-shell.log before the
+// process goes, so a silent death becomes a line to read.
+// ---------------------------------------------------------------------------------------------
+std::wstring module_of(void* address) {
+    HMODULE module = nullptr;
+    if (::GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            reinterpret_cast<LPCWSTR>(address),
+            &module)) {
+        wchar_t name[MAX_PATH]{};
+        if (::GetModuleFileNameW(module, name, MAX_PATH) > 0) {
+            return name;
+        }
+    }
+    return L"?";
+}
+
+void log_native_exception(wchar_t const* what, EXCEPTION_POINTERS* info) {
+    auto* record = info != nullptr ? info->ExceptionRecord : nullptr;
+    if (record == nullptr) {
+        shell_log(std::wstring(what) + L": no exception record");
+        return;
+    }
+    wchar_t line[768];
+    swprintf(
+        line,
+        768,
+        L"%s: code 0x%08X at %p in %s (thread %lu)",
+        what,
+        static_cast<unsigned>(record->ExceptionCode),
+        record->ExceptionAddress,
+        module_of(record->ExceptionAddress).c_str(),
+        ::GetCurrentThreadId());
+    shell_log(line);
+}
+
+LONG WINAPI horizon_vectored_handler(EXCEPTION_POINTERS* info) {
+    // 0xE06D7363 is a C++ exception (WinRT uses it for every failed call) and 0x40080201 the
+    // WinRT originate-error record: both are ordinary control flow, not a crash.
+    DWORD code = info != nullptr && info->ExceptionRecord != nullptr
+                     ? info->ExceptionRecord->ExceptionCode
+                     : 0;
+    if (code == 0xE06D7363 || code == 0x40080201) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    log_native_exception(L"!!! native exception (first chance)", info);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+LONG WINAPI horizon_unhandled_handler(EXCEPTION_POINTERS* info) {
+    log_native_exception(L"!!! unhandled exception (the process is going down)", info);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+// ---------------------------------------------------------------------------------------------
 // Pad: polled on its own thread, the first connected pad is the player's.
 // ---------------------------------------------------------------------------------------------
 
@@ -418,6 +478,8 @@ int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // (0x8027025B) without saying why.
     winrt::init_apartment(winrt::apartment_type::multi_threaded);
     shell_log(L"wWinMain: multithreaded apartment ready");
+    ::AddVectoredExceptionHandler(1, &horizon_vectored_handler);
+    ::SetUnhandledExceptionFilter(&horizon_unhandled_handler);
     try {
         CoreApplication::Run(winrt::Horizon::App{});
     } catch (winrt::hresult_error const& error) {
