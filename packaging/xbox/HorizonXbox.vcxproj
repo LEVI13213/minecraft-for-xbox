@@ -12,6 +12,7 @@
 <Project DefaultTargets="Build" ToolsVersion="17.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <PropertyGroup Label="Globals">
     <CppWinRTOptimized>true</CppWinRTOptimized>
+    <CppWinRTGenerateWindowsMetadata>true</CppWinRTGenerateWindowsMetadata>
     <CppWinRTRootNamespaceAutoMerge>true</CppWinRTRootNamespaceAutoMerge>
     <MinimalCoreWin>true</MinimalCoreWin>
     <ProjectGuid>{7e4b5a1c-3f2d-4c8a-9b61-2d5e8f0a1b34}</ProjectGuid>
@@ -75,7 +76,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="src\horizon_xbox.h" />
+    <Midl Include="src\App.idl" />
     <ClCompile Include="src\App.cpp" />
+    <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="packages.config" />

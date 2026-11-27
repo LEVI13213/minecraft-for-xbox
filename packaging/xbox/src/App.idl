@@ -1,0 +1,9 @@
+namespace Horizon
+{
+    // The application entry point: the runtime class the package manifest activates
+    // (EntryPoint="Horizon.App"). It is the IFrameworkViewSource of the CoreWindow shell.
+    runtimeclass App : [default] Windows.ApplicationModel.Core.IFrameworkViewSource
+    {
+        App();
+    };
+}
