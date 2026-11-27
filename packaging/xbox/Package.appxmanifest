@@ -42,7 +42,7 @@
   </Resources>
 
   <Applications>
-    <Application Id="App" Executable="HorizonXbox.exe" EntryPoint="Horizon.App">
+    <Application Id="App" Executable="HorizonXbox.exe" EntryPoint="App">
       <uap:VisualElements
         DisplayName="Horizon"
         Description="Minecraft: Java Edition rewritten in Rust, on Xbox Series S"
