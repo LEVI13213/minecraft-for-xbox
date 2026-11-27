@@ -4,7 +4,10 @@ Unofficial UWP port: the Rust game (`crates/horizon-xbox`, a staticlib) linked i
 C++/WinRT CoreWindow shell (`packaging/xbox`). It runs in Xbox **Developer Mode** (sideloaded),
 not from the Store. DirectX 12 is used for rendering.
 
-> Status: the GitHub build compiles, links and packs the `.msix`. It has not been run on a console yet.
+> Status: the GitHub build is green - it compiles the Rust game for UWP, links it into the shell and packs
+> **one** signed `.msix` with the game data inside (about 460 MB); the artifact `horizon-xbox-msix` is ready
+> to install. It has not been started on a console yet: if the console answers the launch with
+> `0x8027025B`, read section 4 before anything else.
 
 Mojang's files are **never** part of this repository or of the build. You add your own.
 
@@ -53,6 +56,35 @@ log says so.
 
 Developer override: a `resources` folder in `LocalState` is used when the package has none.
 
+## 4. If it does not start
+
+A UWP app that dies before its view runs is reported by the console only as
+`E_APPLICATION_ACTIVATION_EXEC_FAILURE` (`0x8027025B`, "Failed to launch the application"); it says
+nothing about where it stopped. The shell therefore writes one line per startup step to
+`LocalState\horizon-xbox-shell.log`, beside the game's own log.
+
+`tools/xbox-deploy.sh` talks to the Device Portal of a console in Developer Mode (no credentials
+needed there) and does the whole round trip:
+
+```sh
+export XBOX=<console-ip>
+tools/xbox-deploy.sh state                      # is an install running, is Horizon installed
+tools/xbox-deploy.sh install dist/Horizon-Xbox-0.4.8.0-x64.msix dist/horizon-dev.cer
+tools/xbox-deploy.sh launch                     # then read LocalState
+tools/xbox-deploy.sh logs                       # list LocalState
+tools/xbox-deploy.sh logs horizon-xbox-shell.log
+```
+
+Two things the console reports as that same `0x8027025B`, and both bit this port:
+
+* **The apartment.** `ICoreApplication::Run` - what `CoreApplication::Run` calls - needs the
+  *multithreaded* apartment. In a single-threaded one (`init_apartment(apartment_type::single_threaded)`)
+  it fails before the view is ever created.
+* **An `App` class the OS cannot activate.** The manifest's `EntryPoint="Horizon.App"` must name a real
+  runtime class: `src/App.idl` declares it, and the build compiles the generated `module.g.cpp`
+  (`WINRT_GetActivationFactory` -> `winrt_make_Horizon_App`) plus the `App.g.cpp` that `src/App.cpp`
+  includes.
+
 ## Files
 
 | Path | What |
@@ -63,3 +95,4 @@ Developer override: a `resources` folder in `LocalState` is used when the packag
 | `packaging/xbox/src` | C++/WinRT shell (`App.cpp`) and the C header (`horizon_xbox.h`) |
 | `packaging/xbox/Package.appxmanifest` | Xbox-only manifest, `expandedResources` |
 | `tools/xbox_asset_tool.py` | finds your install, runs `horizon-prepare`, optionally uploads to the private repo |
+| `tools/xbox-deploy.sh` | Device Portal: state, install, launch, read `LocalState` logs in one script |
