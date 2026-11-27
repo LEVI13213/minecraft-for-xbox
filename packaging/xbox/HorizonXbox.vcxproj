@@ -50,10 +50,14 @@
     <TargetName>HorizonXbox</TargetName>
     <OutDir>$(MSBuildThisFileDirectory)out\$(Configuration)\</OutDir>
     <IntDir>$(MSBuildThisFileDirectory)obj\$(Configuration)\</IntDir>
+    <!-- C++/WinRT writes App.g.h/module.g.cpp here. Defined before the items so
+         <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" /> has the real path. -->
+    <GeneratedFilesDir>$(IntDir)Generated Files\</GeneratedFilesDir>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
       <AdditionalOptions>%(AdditionalOptions) /bigobj /permissive- /utf-8</AdditionalOptions>
+      <AdditionalIncludeDirectories>$(GeneratedFilesDir);%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <LanguageStandard>stdcpp20</LanguageStandard>
       <WarningLevel>Level4</WarningLevel>
       <TreatWarningAsError>false</TreatWarningAsError>
@@ -90,6 +94,10 @@
           Condition="Exists('packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.props')" />
   <Import Project="packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.targets"
           Condition="Exists('packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.targets')" />
+  <!-- The C++/WinRT NuGet package normally hooks its projection into Microsoft.Cpp.targets'
+       BeforeClCompileTargets extension point, but that point is consumed before this project imports
+       the package (the package is imported after Microsoft.Cpp.targets above). Run it explicitly. -->
+  <Target Name="GenerateCppWinRTProjections" BeforeTargets="ClCompile" DependsOnTargets="CppWinRTMakeProjections" />
   <!-- App content: everything under xbox-assets/resources goes to out/<config>/resources, and the
        workflow packs that folder into the .msix. At run time the shell hands the game
        Package::Current().InstalledLocation()\resources. robocopy: 28,000 small files are slow with Copy. -->
