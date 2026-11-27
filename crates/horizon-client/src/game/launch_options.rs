@@ -98,10 +98,29 @@ impl Options {
             )
         })
     }
+    /// The process command line, without the program name.
+    ///
+    /// A UWP app is not started by a player: on the console the process arguments are the OS's
+    /// activation command line (`-ServerName:App.AppX….mca`), and the shell hands the game what it
+    /// needs through the environment (`HORIZON_RESOURCES`, `HORIZON_HOME`) and the working
+    /// directory. Reading that line as the game's own options ended the first Xbox launch with
+    /// "missing value after -ServerName:App.AppX9kq2ctc94newb0hst1ghjw5m7078yztk.mca", so a UWP
+    /// build starts with no arguments at all.
+    #[cfg(not(target_vendor = "uwp"))]
+    fn command_line() -> impl Iterator<Item = String> {
+        std::env::args().skip(1)
+    }
+
+    /// See [`Options::command_line`]: a UWP process has no player's command line.
+    #[cfg(target_vendor = "uwp")]
+    fn command_line() -> impl Iterator<Item = String> {
+        std::iter::empty()
+    }
+
     /// The command line, then what it asks of the process: the game folder, the account.
     /// A bad command line is a [`launch_api::UsageError`] (exit code 2, no crash report).
     pub(super) fn read() -> Result<Option<Self>> {
-        let Some(mut o) = Self::parse(std::env::args().skip(1))
+        let Some(mut o) = Self::parse(Self::command_line())
             .map_err(|e| launch_api::UsageError(e.to_string()))?
         else {
             return Ok(None);
