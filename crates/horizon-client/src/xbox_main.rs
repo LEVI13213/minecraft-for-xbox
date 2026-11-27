@@ -35,10 +35,10 @@ fn has_resources(dir: &Path) -> bool {
     dir.join("horizon-resources.json").is_file()
 }
 
-/// Resolves the best available resources directory on Xbox Series S:
-/// 1. Explicit resources path passed by the shell (e.g. bundled `AppxPackage\resources`)
-/// 2. App's `LocalFolder\resources` (uploaded via Xbox Device Portal)
-/// 3. Removable USB drive (`D:\horizon\resources` .. `Z:\horizon\resources` or `\resources`)
+/// Resolves the resources directory on Xbox Series S:
+/// 1. The package itself: the shell passes `Package::Current().InstalledLocation()\\resources`,
+///    where the build embedded them (the normal case: one .msix, nothing to copy).
+/// 2. `LocalState\\resources`, only as a developer override when the package carries none.
 fn resolve_resources(explicit: Option<&Path>, home: &Path) -> PathBuf {
     if let Some(p) = explicit.filter(|p| has_resources(p)) {
         return p.to_path_buf();
@@ -47,20 +47,12 @@ fn resolve_resources(explicit: Option<&Path>, home: &Path) -> PathBuf {
     if has_resources(&local_res) {
         return local_res;
     }
-    for letter in b'D'..=b'Z' {
-        let drive = PathBuf::from(format!("{}:\\", letter as char));
-        for candidate in [
-            drive.join("horizon").join("resources"),
-            drive.join("resources"),
-        ] {
-            if has_resources(&candidate) {
-                return candidate;
-            }
-        }
-    }
-    explicit
-        .map(Path::to_path_buf)
-        .unwrap_or(local_res)
+    log::error!(
+        "no horizon-resources.json in the package ({:?}) nor in {}",
+        explicit,
+        local_res.display()
+    );
+    explicit.map(Path::to_path_buf).unwrap_or(local_res)
 }
 
 /// Registers the active UWP `CoreWindow` (`IUnknown*` ABI pointer) before starting the game loop.

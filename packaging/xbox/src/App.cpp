@@ -290,8 +290,14 @@ struct App : implements<App, IFrameworkViewSource, IFrameworkView> {
 
         // LocalFolder is the game's home (saves, options, logs, resources the player uploaded).
         std::string home = to_utf8(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path());
-        // Resources shipped inside the package, if the package carries them.
-        std::string bundled = to_utf8(Package::Current().InstalledLocation().Path()) + "\\resources";
+        // The game data is app content of the .msix: read straight from the install folder
+        // (read-only, always allowed for the app's own package), no copying to LocalState or USB.
+        std::string bundled;
+        try {
+            bundled = to_utf8(winrt::Windows::ApplicationModel::Package::Current().InstalledLocation().Path()) + "\\resources";
+        } catch (winrt::hresult_error const&) {
+            // Unpackaged run (debugging): the game then looks into LocalState\resources.
+        }
 
         m_pad = std::thread(poll_pad_forever);
         m_game = std::thread([home, bundled]() {

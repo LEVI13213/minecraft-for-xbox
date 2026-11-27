@@ -1,28 +1,28 @@
 #!/usr/bin/env python3
-"""Local asset tool for the Horizon Xbox port (Fedora / any Linux, Python 3 standard library only).
+"""Local resource tool for the Horizon Xbox port (Fedora / any Linux, Python 3 standard library only).
 
-Starts a web page on http://127.0.0.1:8765 (this machine only). Drag YOUR OWN Minecraft Java
-client jar onto it; the tool extracts, locally and nothing leaves your computer:
+One command, nothing to search or drag:
 
-  * the textures (and, optionally, the rest of the jar's assets/: models, block states,
-    language files, fonts, shaders) from the jar,
-  * the sounds (sounds.json and sounds/**) from the official launcher's asset store
-    (~/.minecraft/assets, a Flatpak or Prism install), because Mojang does not keep sounds in
-    the jar but in the asset index's hashed objects,
+    python3 tools/xbox_asset_tool.py            # page on http://127.0.0.1:8765 with your install preselected
+    python3 tools/xbox_asset_tool.py --auto     # no page at all: find, prepare, done
+    python3 tools/xbox_asset_tool.py --auto --upload   # ... and hand the result to your private GitHub repo
 
-into the fixed folder  <project>/xbox-assets/resources/assets/  . That folder is in .gitignore:
-Mojang's files never get committed (tools/check_public_tree.py would refuse them anyway).
+What it does, on this computer only:
+  1. Looks in the usual places for the pinned Minecraft version (research-lock.json): Prism Launcher
+     (native, Flatpak), ~/.minecraft, the Flatpak launcher, MultiMC. It finds the client.jar and the
+     asset store (sounds) itself and preselects the first match.
+  2. Runs Horizon's own `horizon-prepare` on it (it builds it with cargo when needed, and fetches a JDK
+     into ~/.local/jdk when your machine has none): that creates horizon-resources.json, the block data,
+     the registries, the textures AND the sounds.
+  3. Everything lands in  <project>/xbox-assets/resources/  (gitignored, Mojang's files are never committed).
+  4. With --upload (or the checkbox) the folder is zipped and attached to a release of YOUR PRIVATE
+     repository ("xbox-resources"); the GitHub build downloads it and packs it into the one .msix.
+     Public repositories are refused.
 
-Layout written (the layout Horizon's `horizon-prepare` uses, so the game reads it as is):
-    xbox-assets/resources/assets/minecraft/textures/...
-    xbox-assets/resources/assets/minecraft/sounds.json
-    xbox-assets/resources/assets/minecraft/sounds/...
+The old way still works as a fallback: drop a client jar on the page (textures/sounds only, no
+horizon-resources.json; use it only when no install is found).
 
-NOTE: this tool does NOT create horizon-resources.json and the other generated data files
-(block registry, tags, ...): those come from running Mojang's code through
-`horizon-prepare` (needs Java). See README.md, "Resources".
-
-Usage:  python3 tools/xbox_asset_tool.py [--port 8765] [--no-browser] [--minecraft-dir DIR]
+Options: [--port 8765] [--no-browser] [--minecraft-dir DIR] [--auto] [--upload]
 """
 from __future__ import annotations
 
@@ -227,6 +227,226 @@ def run_job(jar_path: Path, everything: bool, sounds: bool, mc_dir: str | None) 
             pass
 
 
+# ---------------------------------------------------------------------------------------------
+# Automatic mode: find the install, run horizon-prepare, optionally upload for the GitHub build.
+# ---------------------------------------------------------------------------------------------
+JAVA_MAJOR = 25  # research-lock.json pins it; horizon-prepare says so when it changes
+RELEASE_TAG = "xbox-resources"
+RELEASE_ASSET = "resources.zip"
+
+
+def pinned_version() -> str:
+    try:
+        return json.loads((PROJECT / "research-lock.json").read_text("utf-8"))["minecraft"]["version"]
+    except (OSError, KeyError, ValueError):
+        return ""
+
+
+def launcher_roots() -> list[tuple[str, str, Path]]:
+    """(label, kind, root): kind 'prism' for Prism/MultiMC roots, 'minecraft' for official game dirs."""
+    home = Path.home()
+    out: list[tuple[str, str, Path]] = []
+    env = os.environ.get("HORIZON_MINECRAFT_DIR")
+    if env:
+        out.append(("HORIZON_MINECRAFT_DIR", "minecraft", Path(env).expanduser()))
+    out += [
+        ("Prism Launcher (Flatpak)", "prism", home / ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"),
+        ("Prism Launcher", "prism", home / ".local/share/PrismLauncher"),
+        ("Prism Launcher (AppImage)", "prism", home / ".local/share/prismlauncher"),
+        ("MultiMC", "prism", home / ".local/share/multimc"),
+        ("Minecraft launcher", "minecraft", home / ".minecraft"),
+        ("Minecraft launcher (Flatpak)", "minecraft", home / ".var/app/com.mojang.Minecraft/.minecraft"),
+        ("Minecraft launcher (Flatpak, data)", "minecraft", home / ".var/app/com.mojang.Minecraft/data/minecraft"),
+    ]
+    return out
+
+
+def detect_installs() -> list[dict]:
+    """Every launcher folder that holds the pinned version's client.jar, best first."""
+    version = pinned_version()
+    found: list[dict] = []
+    seen: set[Path] = set()
+    for label, kind, root in launcher_roots():
+        try:
+            root = root.resolve()
+        except OSError:
+            continue
+        if root in seen or not root.is_dir():
+            continue
+        seen.add(root)
+        if kind == "prism":
+            jars = sorted(root.glob(f"libraries/com/mojang/minecraft/{version}/minecraft-{version}-client.jar"))
+            store = root / "assets"
+        else:
+            jars = sorted(root.glob(f"versions/{version}/{version}.jar"))
+            store = root / "assets"
+        if not jars:
+            continue
+        has_sounds = (store / "indexes").is_dir() and (store / "objects").is_dir()
+        found.append(
+            {
+                "label": label,
+                "kind": kind,
+                "path": str(root),
+                "jar": str(jars[0]),
+                "version": version,
+                "sounds": has_sounds,
+            }
+        )
+    found.sort(key=lambda f: not f["sounds"])  # a complete install (with the sound store) first
+    return found
+
+
+def find_java_home() -> Path | None:
+    """A JDK (javac) of the pinned major version: JAVA_HOME, ~/.local/jdk, the system's."""
+    cands: list[Path] = []
+    if os.environ.get("JAVA_HOME"):
+        cands.append(Path(os.environ["JAVA_HOME"]))
+    cands += sorted((Path.home() / ".local/jdk").glob("jdk-*"), reverse=True)
+    cands += sorted(Path("/usr/lib/jvm").glob("*"), reverse=True)
+    for c in cands:
+        if (c / "bin/javac").is_file() and (c / "bin/java").is_file():
+            return c
+    return None
+
+
+def ensure_jdk() -> Path:
+    home = find_java_home()
+    if home:
+        JOB.say(f"JDK: {home}")
+        return home
+    import tarfile
+    import urllib.request
+
+    dest = Path.home() / ".local/jdk"
+    dest.mkdir(parents=True, exist_ok=True)
+    url = f"https://api.adoptium.net/v3/binary/latest/{JAVA_MAJOR}/ga/linux/x64/jdk/hotspot/normal/eclipse"
+    JOB.say(f"No JDK {JAVA_MAJOR} found: downloading Eclipse Temurin {JAVA_MAJOR} (about 140 MB) to {dest} ...")
+    archive = dest / "jdk.tar.gz"
+    urllib.request.urlretrieve(url, archive)
+    with tarfile.open(archive) as tar:
+        tar.extractall(dest, filter="data")
+    archive.unlink(missing_ok=True)
+    home = find_java_home()
+    if not home:
+        raise RuntimeError("The downloaded JDK has no javac.")
+    return home
+
+
+def ensure_prepare_binary() -> Path:
+    for rel in ("target/release/horizon-prepare", "horizon-prepare"):
+        exe = PROJECT / rel
+        if exe.is_file() and os.access(exe, os.X_OK):
+            return exe
+    import subprocess
+
+    cargo = shutil.which("cargo") or str(Path.home() / ".cargo/bin/cargo")
+    if not Path(cargo).exists():
+        raise RuntimeError("horizon-prepare is not built and cargo was not found (install Rust: https://rustup.rs).")
+    JOB.say("Building horizon-prepare (cargo build --release -p horizon-prepare) ...")
+    subprocess.run([cargo, "build", "--release", "-p", "horizon-prepare"], cwd=PROJECT, check=True)
+    return PROJECT / "target/release/horizon-prepare"
+
+
+def run_prepare(install: dict) -> None:
+    """horizon-prepare on the chosen install, straight into xbox-assets/resources/."""
+    import subprocess
+
+    exe = ensure_prepare_binary()
+    java = ensure_jdk()
+    env = dict(os.environ, JAVA_HOME=str(java), PATH=f"{java / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}")
+    OUT.mkdir(parents=True, exist_ok=True)
+    flag = "--prism-dir" if install["kind"] == "prism" else "--minecraft-dir"
+    cmd = [str(exe), "--prepare", "--complete", flag, install["path"], "--root", str(PROJECT),
+           "--output", str(OUT), "--progress", "json"]
+    JOB.say(f"{install['label']}: {install['path']}")
+    JOB.say("Preparing (about 2 minutes, Java runs Mojang's data generators) ...")
+    proc = subprocess.Popen(cmd, cwd=PROJECT, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    failed = None
+    assert proc.stdout
+    for line in proc.stdout:
+        line = line.strip()
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            if line:
+                JOB.say(line)
+            continue
+        if "message" in msg:
+            JOB.say(msg["message"])
+        if "fraction" in msg:
+            with JOB.lock:
+                JOB.fraction = 0.9 * float(msg["fraction"])
+        if "error" in msg:
+            failed = msg["error"]
+            JOB.say("Error: " + failed)
+    code = proc.wait()
+    if code != 0 or failed:
+        raise RuntimeError(failed or f"horizon-prepare exited with {code}")
+    if not (OUT / "horizon-resources.json").is_file():
+        raise RuntimeError("horizon-prepare finished but horizon-resources.json is missing.")
+    files = sum(1 for p in OUT.rglob("*") if p.is_file())
+    JOB.say(f"Ready: {files} files in {OUT}")
+
+
+def repo_slug() -> str:
+    import re
+    import subprocess
+
+    url = subprocess.run(["git", "remote", "get-url", "origin"], cwd=PROJECT, capture_output=True, text=True).stdout.strip()
+    m = re.search(r"github\.com[:/]+([^/]+/[^/]+?)(?:\.git)?/?$", url)
+    if not m:
+        raise RuntimeError(f"origin is not a GitHub repository: {url!r}")
+    return m.group(1)
+
+
+def upload_resources() -> None:
+    """Zip xbox-assets/resources and attach it to the private repo's release; the CI packs it in the .msix."""
+    import subprocess
+
+    gh = shutil.which("gh")
+    if not gh:
+        raise RuntimeError("--upload needs the GitHub CLI (gh) and `gh auth login`.")
+    repo = repo_slug()
+    private = subprocess.run([gh, "repo", "view", repo, "--json", "isPrivate", "-q", ".isPrivate"],
+                             capture_output=True, text=True).stdout.strip()
+    if private != "true":
+        raise RuntimeError(f"{repo} is not a private repository: Mojang's files are never uploaded there.")
+    if not (OUT / "horizon-resources.json").is_file():
+        raise RuntimeError("Nothing to upload: run the preparation first.")
+    zip_path = PROJECT / "xbox-assets" / RELEASE_ASSET
+    JOB.say(f"Zipping {OUT} ...")
+    with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as z:
+        for f in sorted(OUT.rglob("*")):
+            if f.is_file() and f.suffix != ".log":
+                z.write(f, f.relative_to(OUT).as_posix())
+    JOB.say(f"{zip_path.stat().st_size / 1e6:.0f} MB; uploading to {repo} release {RELEASE_TAG} ...")
+    if subprocess.run([gh, "release", "view", RELEASE_TAG, "-R", repo], capture_output=True).returncode != 0:
+        subprocess.run([gh, "release", "create", RELEASE_TAG, "-R", repo, "--prerelease",
+                        "--title", "Xbox resources (private)",
+                        "--notes", "Your own prepared Minecraft resources for the Xbox build. Private; never publish."],
+                       check=True)
+    subprocess.run([gh, "release", "upload", RELEASE_TAG, str(zip_path), "-R", repo, "--clobber"], check=True)
+    JOB.say("Uploaded. The next GitHub build packs these resources into the .msix "
+            "(push anything, or: gh workflow run build).")
+
+
+def run_auto_job(install: dict, upload: bool) -> None:
+    try:
+        run_prepare(install)
+        if upload:
+            upload_resources()
+        with JOB.lock:
+            JOB.fraction = 1.0
+            JOB.state = "done"
+        JOB.say("Done.")
+    except Exception as exc:
+        JOB.say(f"Error: {exc}")
+        with JOB.lock:
+            JOB.state = "error"
+
+
+
 PAGE = """<!doctype html><html lang="en"><meta charset="utf-8"><title>Horizon Xbox asset tool</title>
 <style>
 body{font:16px system-ui,sans-serif;background:#18181b;color:#e4e4e7;max-width:760px;margin:2rem auto;padding:0 1rem}
@@ -236,7 +456,12 @@ label{display:block;margin:.5rem 0}input[type=text]{width:100%;padding:.4rem;bac
 progress{width:100%;height:1.2rem;margin-top:1rem}pre{background:#09090b;padding:1rem;border-radius:8px;max-height:20rem;overflow:auto;white-space:pre-wrap}
 small{color:#a1a1aa}
 </style>
-<h1>Horizon Xbox: extract your assets</h1>
+<h1>Horizon Xbox: prepare your resources</h1>
+<h2>Found on this computer</h2>
+<div id="found">searching ...</div>
+<label><input type="checkbox" id="up"> Also upload to my private GitHub repo (the build then packs it into the .msix)</label>
+<button id="start" disabled>Start</button>
+<details><summary>Nothing found? Drop a client jar instead (textures and sounds only)</summary>
 <p>Drop <b>your own</b> Minecraft Java client jar (e.g. <code>~/.minecraft/versions/26.3/26.3.jar</code>)
 here. Everything is extracted on this computer into <code>xbox-assets/resources/assets/</code>
 (ignored by git). Nothing is uploaded anywhere.</p>
@@ -245,9 +470,18 @@ here. Everything is extracted on this computer into <code>xbox-assets/resources/
 <label>Minecraft folder for the sounds <small>(empty = look in ~/.minecraft, Flatpak, Prism)</small>
 <input type="text" id="mc" placeholder="/home/you/.minecraft"></label>
 <div id="drop">Drop the .jar here, or click to choose it<input id="file" type="file" accept=".jar,.zip" hidden></div>
+</details>
 <progress id="bar" value="0" max="1"></progress><pre id="log"></pre>
 <script>
 const drop=document.getElementById('drop'),file=document.getElementById('file'),log=document.getElementById('log'),bar=document.getElementById('bar');
+let installs=[];
+(async()=>{installs=await (await fetch('/detect')).json();const f=document.getElementById('found');
+ if(!installs.length){f.textContent='No install with the pinned Minecraft version found. Start it once in your launcher, or use the jar drop below.';return}
+ f.innerHTML=installs.map((i,n)=>`<label><input type="radio" name="inst" value="${n}" ${n?'':'checked'}> ${i.label} - ${i.version} <small>${i.path}${i.sounds?'':' (no sound store)'}</small></label>`).join('');
+ document.getElementById('start').disabled=false})();
+document.getElementById('start').onclick=async()=>{const n=document.querySelector('input[name=inst]:checked').value;
+ const q=new URLSearchParams({n,upload:+document.getElementById('up').checked});
+ const r=await fetch('/start?'+q,{method:'POST'});if(!r.ok){log.textContent=await r.text();return}poll()};
 drop.onclick=()=>file.click();
 file.onchange=()=>file.files[0]&&send(file.files[0]);
 ['dragenter','dragover'].forEach(e=>drop.addEventListener(e,ev=>{ev.preventDefault();drop.classList.add('over')}));
@@ -294,6 +528,8 @@ class Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path == "/":
             self._send(200, PAGE.encode(), "text/html; charset=utf-8")
+        elif path == "/detect":
+            self._send(200, json.dumps(detect_installs()).encode(), "application/json")
         elif path == "/status":
             self._send(200, json.dumps(JOB.snapshot()).encode(), "application/json")
         else:
@@ -303,6 +539,19 @@ class Handler(BaseHTTPRequestHandler):
         if not self._local_only():
             return self._send(403, b"forbidden")
         url = urlparse(self.path)
+        if url.path == "/start":
+            q = {k: v[0] for k, v in parse_qs(url.query).items()}
+            installs = detect_installs()
+            try:
+                install = installs[int(q.get("n", "0"))]
+            except (ValueError, IndexError):
+                return self._send(400, b"unknown install")
+            with JOB.lock:
+                if JOB.state == "running":
+                    return self._send(409, b"A job is running already.")
+                JOB.state, JOB.log, JOB.fraction = "running", [], 0.0
+            threading.Thread(target=run_auto_job, args=(install, q.get("upload") == "1"), daemon=True).start()
+            return self._send(202, b"started")
         if url.path != "/upload":
             return self._send(404, b"not found")
         q = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -346,7 +595,17 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--minecraft-dir", help="folder with assets/indexes and assets/objects")
+    ap.add_argument("--auto", action="store_true", help="no page: find the install, prepare, (upload), exit")
+    ap.add_argument("--upload", action="store_true", help="with --auto: attach the result to the private repo's release")
     ARGS = ap.parse_args()
+    if ARGS.auto:
+        installs = detect_installs()
+        if not installs:
+            raise SystemExit(f"No Minecraft {pinned_version()} found in the usual launcher folders. "
+                             "Start that version once in Prism or the official launcher.")
+        JOB.state = "running"
+        run_auto_job(installs[0], ARGS.upload)
+        raise SystemExit(0 if JOB.state == "done" else 1)
     server = ThreadingHTTPServer(("127.0.0.1", ARGS.port), Handler)
     url = f"http://127.0.0.1:{ARGS.port}/"
     print(f"Horizon Xbox asset tool: {url}  (Ctrl+C to stop)\nOutput folder: {OUT}")

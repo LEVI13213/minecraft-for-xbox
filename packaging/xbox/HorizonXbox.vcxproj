@@ -24,6 +24,8 @@
     <ApplicationTypeRevision>10.0</ApplicationTypeRevision>
     <WindowsTargetPlatformVersion Condition=" '$(WindowsTargetPlatformVersion)' == '' ">10.0.22621.0</WindowsTargetPlatformVersion>
     <WindowsTargetPlatformMinVersion>10.0.18362.0</WindowsTargetPlatformMinVersion>
+    <!-- The prepared game data (tools/xbox_asset_tool.py); it is copied beside the exe as app content. -->
+    <GameResourcesDir Condition=" '$(GameResourcesDir)' == '' ">$(MSBuildThisFileDirectory)..\..\xbox-assets\resources</GameResourcesDir>
     <RustLibDir Condition=" '$(RustLibDir)' == '' ">$(MSBuildThisFileDirectory)..\..\target\x86_64-uwp-windows-msvc\release</RustLibDir>
     <RustNativeLibs Condition=" '$(RustNativeLibs)' == '' ">WindowsApp.lib;ws2_32.lib;bcrypt.lib;ntdll.lib</RustNativeLibs>
   </PropertyGroup>
@@ -85,6 +87,16 @@
           Condition="Exists('packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.props')" />
   <Import Project="packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.targets"
           Condition="Exists('packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.targets')" />
+  <!-- App content: everything under xbox-assets/resources goes to out/<config>/resources, and the
+       workflow packs that folder into the .msix. At run time the shell hands the game
+       Package::Current().InstalledLocation()\resources. robocopy: 28,000 small files are slow with Copy. -->
+  <Target Name="CopyGameResources" AfterTargets="Build" Condition="Exists('$(GameResourcesDir)\horizon-resources.json')">
+    <Message Importance="high" Text="Embedding game resources from $(GameResourcesDir)" />
+    <Exec Command="robocopy &quot;$(GameResourcesDir)&quot; &quot;$(OutDir)resources&quot; /MIR /MT:16 /NFL /NDL /NJH /NJS /NP /XF *.log &amp; if errorlevel 8 (exit /b 1) else (exit /b 0)" />
+  </Target>
+  <Target Name="NoGameResources" AfterTargets="Build" Condition="!Exists('$(GameResourcesDir)\horizon-resources.json')">
+    <Warning Text="No resources in $(GameResourcesDir): the package will not contain the game data (run tools/xbox_asset_tool.py)." />
+  </Target>
   <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
     <Error Condition="!Exists('packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.props')"
            Text="C++/WinRT NuGet package missing: run nuget restore (see the header of this file)." />

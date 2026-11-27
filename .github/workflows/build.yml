@@ -106,6 +106,34 @@ jobs:
       - name: UWP build tools (only installed when the runner lacks them)
         run: ./packaging/xbox/ci/install-uwp.ps1
 
+      - name: Game resources from the private release (optional)
+        id: res
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        run: |
+          # Prepared by `python3 tools/xbox_asset_tool.py --auto --upload` on your machine (Mojang's files,
+          # made from your own copy). Only ever embedded when this repository is private.
+          $has = 'false'
+          if ($env:REPO_PRIVATE -ne 'true') {
+            Write-Host 'Public repository: no game resources are embedded (they are Mojang files).'
+          } else {
+            gh release download xbox-resources --pattern resources.zip --dir . 2>&1 | Write-Host
+            if ($LASTEXITCODE -eq 0 -and (Test-Path resources.zip)) {
+              New-Item -ItemType Directory -Force xbox-assets/resources | Out-Null
+              tar -xf resources.zip -C xbox-assets/resources
+              if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+              Remove-Item resources.zip
+              if (-not (Test-Path xbox-assets/resources/horizon-resources.json)) { throw 'resources.zip has no horizon-resources.json' }
+              $has = 'true'
+              Write-Host "Resources: $((Get-ChildItem -Recurse -File xbox-assets/resources | Measure-Object).Count) files"
+            } else {
+              Write-Host 'No release xbox-resources yet: the package will have no game data. Run tools/xbox_asset_tool.py --auto --upload.'
+            }
+          }
+          $global:LASTEXITCODE = 0 # a failed `gh release download` (no release yet) is not an error
+          "HAS_RESOURCES=$has" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
       - name: Build the Rust staticlib (horizon-xbox)
         run: |
           # Rust's UWP target has no prebuilt std: build-std compiles it. The note with the
@@ -152,6 +180,13 @@ jobs:
           New-Item -ItemType Directory -Force $layout | Out-Null
           Copy-Item packaging/xbox/out/Release/HorizonXbox.exe $layout
           Copy-Item -Recurse packaging/xbox/Assets "$layout/Assets"
+          # The game data, built into the package as app content (the msbuild step copied it to out/Release/resources).
+          if ($env:HAS_RESOURCES -eq 'true') {
+            robocopy packaging/xbox/out/Release/resources "$layout/resources" /MIR /MT:16 /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "robocopy failed: $LASTEXITCODE" }
+            if (-not (Test-Path "$layout/resources/horizon-resources.json")) { throw 'resources missing in the layout' }
+            $global:LASTEXITCODE = 0
+          }
           # The manifest with this build's version and the certificate's subject.
           $m = Get-Content packaging/xbox/Package.appxmanifest -Raw
           # (?<![A-Za-z]) keeps MinVersion=, MaxVersionTested= and the xml version= untouched (-creplace: case-sensitive).
@@ -180,10 +215,10 @@ jobs:
           name: horizon-xbox-msix
           path: dist/*
           if-no-files-found: error
-          retention-days: 30
+          retention-days: ${{ env.HAS_RESOURCES == 'true' && 7 || 30 }}
 
       - name: Attach to the release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && env.HAS_RESOURCES != 'true'
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
