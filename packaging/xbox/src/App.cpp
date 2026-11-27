@@ -70,7 +70,8 @@ void shell_log(std::wstring const& line) {
         if (dir.empty()) return;
         g_log_path = dir + L"\\horizon-xbox-shell.log";
     }
-    if (FILE* file = ::_wfopen(g_log_path.c_str(), L"a, ccs=UTF-8")) {
+    FILE* file = nullptr;
+    if (::_wfopen_s(&file, g_log_path.c_str(), L"a, ccs=UTF-8") == 0 && file != nullptr) {
         std::fputws(line.c_str(), file);
         std::fputws(L"\n", file);
         std::fclose(file);
