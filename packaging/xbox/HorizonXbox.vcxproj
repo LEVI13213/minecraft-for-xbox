@@ -118,7 +118,7 @@
           Command="$(CppWinRTPath)cppwinrt -overwrite -name $(RootNamespace) -pch . -prefix -comp &quot;$(GeneratedFilesDir)sources&quot; -opt @(_HorizonMergedWinMD->'-in &quot;%(FullPath)&quot;',' ') @(CppWinRTPlatformWinMDReferences->'-ref &quot;%(WinMDPath)&quot;',' ') -out &quot;$(GeneratedFilesDir).&quot;" />
     <ItemGroup>
       <_HorizonGeneratedSources Remove="@(_HorizonGeneratedSources)" />
-      <_HorizonGeneratedSources Include="$(GeneratedFilesDir)**\*.cpp" Exclude="$(GeneratedFilesDir)module.g.cpp" />
+      <_HorizonGeneratedSources Include="$(GeneratedFilesDir)*.g.cpp" Exclude="$(GeneratedFilesDir)module.g.cpp" />
       <ClCompile Include="@(_HorizonGeneratedSources)" />
     </ItemGroup>
     <Message Importance="high" Text="CppWinRT projection: extra generated sources: @(_HorizonGeneratedSources)" />

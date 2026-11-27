@@ -22,5 +22,16 @@ Write-Host "extra lib dirs: $($extra -join ' | ')"
 $env:RustNativeLibs = $NativeLibs
 $env:RustExtraLibDirs = ($extra -join ';')
 & $msbuild packaging/xbox/HorizonXbox.vcxproj /p:Configuration=Release /p:Platform=x64 "/p:RustLibDir=$LibDir" /p:CppWinRTVerbosity=high /m /nologo /verbosity:normal
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$code = $LASTEXITCODE
+$gen = 'packaging/xbox/obj/Release/Generated Files'
+if (Test-Path $gen) {
+  Write-Host '=== Generated Files (top level) ==='
+  Get-ChildItem -File $gen | ForEach-Object { Write-Host $_.Name }
+  Write-Host '=== Generated Files (recursive .cpp/.h) ==='
+  Get-ChildItem -Recurse -File $gen -Include *.cpp,*.h | ForEach-Object { Write-Host $_.FullName }
+  foreach ($f in @("$gen\App.g.cpp", "$gen\App.g.h", "$gen\module.g.cpp", "$gen\sources\App.h", "$gen\sources\App.cpp")) {
+    if (Test-Path $f) { Write-Host "=== DUMP $f ==="; Get-Content $f -TotalCount 120 | ForEach-Object { Write-Host $_ } }
+  }
+}
+if ($code -ne 0) { exit $code }
 if (-not (Test-Path packaging/xbox/out/Release/HorizonXbox.exe)) { throw 'HorizonXbox.exe missing' }
