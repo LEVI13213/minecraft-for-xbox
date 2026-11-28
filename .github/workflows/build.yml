@@ -31,7 +31,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-uwp-windows-msvc
-  PACKAGE_VERSION: ${{ inputs.version || '0.5.0.0' }}
+  PACKAGE_VERSION: ${{ inputs.version || '0.5.2.0' }}
 
 jobs:
   # Quick feedback (a few minutes): the C++/WinRT shell against an empty stand-in for the Rust
@@ -214,6 +214,19 @@ jobs:
             Sort-Object FullName -Descending | Select-Object -First 1
           $signtool = Get-ChildItem -Path $kits -Recurse -Filter signtool.exe | Where-Object { $_.FullName -match '\\x64\\' } |
             Sort-Object FullName -Descending | Select-Object -First 1
+          # DirectX Shader Compiler beside the game (the same Windows SDK bin folder as makeappx):
+          # on the console's RDNA2 GPU DXC builds the pipelines in a fraction of FXC's ~20 s and
+          # emits native SM 6 DXIL. dxil.dll is DXC's DXIL signer and must sit beside it. Both are
+          # optional: without them the game keeps FXC (open_dxc in gfx.rs falls back untouched).
+          foreach ($dll in 'dxcompiler.dll', 'dxil.dll') {
+            $src = Join-Path $makeappx.Directory.FullName $dll
+            if (Test-Path $src) {
+              Copy-Item $src $layout
+              Write-Host "DXC: $dll -> layout"
+            } else {
+              Write-Host "DXC: $dll not found in $($makeappx.Directory.FullName); the game stays on FXC"
+            }
+          }
           Write-Host "makeappx: $($makeappx.FullName)"
           New-Item -ItemType Directory -Force dist | Out-Null
           & $makeappx.FullName pack /o /d $layout /p dist/Horizon-Xbox-$env:PACKAGE_VERSION-x64.msix

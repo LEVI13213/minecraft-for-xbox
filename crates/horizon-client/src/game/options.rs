@@ -492,8 +492,15 @@ impl Game<'_> {
                         self.settings.horizon.shader_pack = key;
                         self.settings.save(&Self::options_path());
                     }
-                    self.settings.shader_packs =
-                        horizon_client::shader_pack_list::scan(&Self::shader_packs_dir());
+                    let dir = Self::shader_packs_dir();
+                    self.settings.shader_packs = horizon_client::shader_pack_list::scan(&dir);
+                    // Says whether the console actually found the packs (and where it looked):
+                    // an empty list with a folder path here is a scan problem, not a menu one.
+                    log::info!(
+                        "Horizon: shader packs: {} in {}",
+                        self.settings.shader_packs.len(),
+                        dir.display()
+                    );
                 }
                 // Saved; the next frame's `shader_pack_inputs` loads the pick.
                 Event::ShaderPack => self.settings.save(&Self::options_path()),
