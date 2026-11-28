@@ -6,8 +6,6 @@ name: build
 # The result is the artifact "horizon-xbox-msix" (the .msix and the .cer to trust it).
 # It contains none of Mojang's files: the player adds their own resources (see README.md).
 on:
-  # Every push and pull request builds the package; "Run workflow" lets you pick the version;
-  # a tag like v0.4.7 also attaches the .msix to that tag's GitHub release.
   workflow_dispatch:
     inputs:
       version:
@@ -31,19 +29,22 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-uwp-windows-msvc
-  PACKAGE_VERSION: ${{ inputs.version || '0.5.2.0' }}
+  PACKAGE_VERSION: ${{ inputs.version || '0.5.3.0' }}
+  RUSTFLAGS: "-C link-arg=/OPT:REF,ICF -C codegen-units=4"
 
 jobs:
   # Quick feedback (a few minutes): the C++/WinRT shell against an empty stand-in for the Rust
   # library, so shell and manifest errors do not wait for the long Rust build of the msix job.
   shell:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - name: UWP build tools (only installed when the runner lacks them)
         run: ./packaging/xbox/ci/install-uwp.ps1
       - uses: ilammy/msvc-dev-cmd@v1
@@ -63,16 +64,18 @@ jobs:
   # faked (only libmimalloc-sys needs one and nothing is linked in a check); the msix job waits for this.
   rust-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
       - name: Rust nightly with rust-src
         run: |
           rustup toolchain install nightly --profile minimal --component rust-src
           rustup default nightly
       - uses: Swatinem/rust-cache@v2
         with:
-          key: xbox-uwp-check
+          key: xbox-uwp-check-${{ hashFiles('**/Cargo.lock') }}
           cache-on-failure: true
       - name: cargo check (x86_64-uwp-windows-msvc)
         env:
@@ -85,12 +88,15 @@ jobs:
   msix:
     needs: [rust-check, shell]
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 90
     defaults:
       run:
         shell: pwsh
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          lfs: false
 
       - name: Rust nightly with rust-src (UWP is tier 3, std is built by build-std)
         run: |
@@ -99,15 +105,14 @@ jobs:
           rustc -Vv
           cargo -V
 
-      - name: Rust cache
+      - name: Rust cache (persistent)
         uses: Swatinem/rust-cache@v2
         with:
-          key: xbox-uwp-ci-v2
+          key: xbox-uwp-ci-${{ hashFiles('**/Cargo.lock') }}
           cache-on-failure: true
           workspaces: ". -> target"
-
-      - name: UWP build tools (only installed when the runner lacks them)
-        run: ./packaging/xbox/ci/install-uwp.ps1
+          # Save the build-std std library too (huge, but keyed by rustc version + target)
+          cache-all-crates: true
 
       - name: Game resources from the private release (optional)
         id: res
@@ -116,9 +121,6 @@ jobs:
           REPO_PRIVATE: ${{ github.event.repository.private }}
           EMBED_RESOURCES: ${{ inputs.embed_resources || 'false' }}
         run: |
-          # Prepared by `python3 tools/xbox_asset_tool.py --auto --upload` on your machine (Mojang's files,
-          # made from your own copy). Embedded when this repository is private, or when a manual run asks
-          # for a playable package (`embed_resources=true`); a public push build never embeds them.
           $has = 'false'
           if ($env:REPO_PRIVATE -ne 'true' -and $env:EMBED_RESOURCES -ne 'true') {
             Write-Host 'No game resources are embedded (they are Mojang files); pass embed_resources=true for a playable package.'
@@ -136,14 +138,21 @@ jobs:
               Write-Host 'No release xbox-resources yet: the package will have no game data. Run tools/xbox_asset_tool.py --auto --upload.'
             }
           }
-          $global:LASTEXITCODE = 0 # a failed `gh release download` (no release yet) is not an error
+          $global:LASTEXITCODE = 0
           "HAS_RESOURCES=$has" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Build the Rust staticlib (horizon-xbox)
+        env:
+          # Faster linking, thinner LTO on non-tags
+          CARGO_PROFILE_CI_LTO: "thin"
+          CARGO_PROFILE_CI_CODEGEN_UNITS: "4"
+          CARGO_PROFILE_CI_OPT_LEVEL: "3"
+          CARGO_PROFILE_RELEASE_LTO: "thin"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: "3"
+          RUSTFLAGS: "-C link-arg=/OPT:REF,ICF -C codegen-units=4"
+          CARGO_BUILD_JOBS: "4"
         run: |
-          # Rust's UWP target has no prebuilt std: build-std compiles it. The note with the
-          # native libraries the staticlib needs is what the C++ link line must carry.
-          # Tags (v*) get the full release profile (thin LTO, slow); everything else the quick ci profile.
           $profile = if ($env:GITHUB_REF -like 'refs/tags/v*') { 'release' } else { 'ci' }
           Write-Host "cargo profile: $profile"
           cargo rustc -p horizon-xbox --profile $profile --target $env:TARGET `
@@ -166,7 +175,6 @@ jobs:
 
       - name: Self-signed certificate
         run: |
-          # The manifest's Publisher must equal the certificate subject.
           $subject = 'CN=Horizon'
           $cert = New-SelfSignedCertificate -Type Custom -Subject $subject `
             -KeyUsage DigitalSignature -FriendlyName 'Horizon Xbox dev' `
@@ -185,15 +193,12 @@ jobs:
           New-Item -ItemType Directory -Force $layout | Out-Null
           Copy-Item packaging/xbox/out/Release/HorizonXbox.exe $layout
           Copy-Item -Recurse packaging/xbox/Assets "$layout/Assets"
-          # The game data, built into the package as app content (the msbuild step copied it to out/Release/resources).
           if ($env:HAS_RESOURCES -eq 'true') {
             robocopy packaging/xbox/out/Release/resources "$layout/resources" /MIR /MT:16 /NFL /NDL /NJH /NJS /NP | Out-Null
             if ($LASTEXITCODE -ge 8) { throw "robocopy failed: $LASTEXITCODE" }
             if (-not (Test-Path "$layout/resources/horizon-resources.json")) { throw 'resources missing in the layout' }
             $global:LASTEXITCODE = 0
           }
-          # Horizon's own shader packs (no Mojang data): always packed. The game seeds them into
-          # LocalState\shaderpacks on first run, where Options > Horizon Settings > Shader Packs lists them.
           if (Test-Path 'packaging/xbox/out/Release/shaderpacks') {
             robocopy packaging/xbox/out/Release/shaderpacks "$layout/shaderpacks" /MIR /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Null
             if ($LASTEXITCODE -ge 8) { throw "robocopy shaderpacks failed: $LASTEXITCODE" }
@@ -202,9 +207,7 @@ jobs:
           } else {
             Write-Host 'No shader packs in out/Release: the package will ship without them.'
           }
-          # The manifest with this build's version and the certificate's subject.
           $m = Get-Content packaging/xbox/Package.appxmanifest -Raw
-          # (?<![A-Za-z]) keeps MinVersion=, MaxVersionTested= and the xml version= untouched (-creplace: case-sensitive).
           $m = $m -creplace '(?<![A-Za-z])Version="[0-9.]+"', "Version=`"$env:PACKAGE_VERSION`""
           $m = $m -creplace 'Publisher="CN=Horizon"', "Publisher=`"$env:CERT_SUBJECT`""
           Set-Content -Path "$layout/AppxManifest.xml" -Value $m -Encoding utf8
@@ -214,10 +217,6 @@ jobs:
             Sort-Object FullName -Descending | Select-Object -First 1
           $signtool = Get-ChildItem -Path $kits -Recurse -Filter signtool.exe | Where-Object { $_.FullName -match '\\x64\\' } |
             Sort-Object FullName -Descending | Select-Object -First 1
-          # DirectX Shader Compiler beside the game (the same Windows SDK bin folder as makeappx):
-          # on the console's RDNA2 GPU DXC builds the pipelines in a fraction of FXC's ~20 s and
-          # emits native SM 6 DXIL. dxil.dll is DXC's DXIL signer and must sit beside it. Both are
-          # optional: without them the game keeps FXC (open_dxc in gfx.rs falls back untouched).
           foreach ($dll in 'dxcompiler.dll', 'dxil.dll') {
             $src = Join-Path $makeappx.Directory.FullName $dll
             if (Test-Path $src) {
