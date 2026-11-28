@@ -13,6 +13,9 @@ on:
       version:
         description: Package version, four numbers (e.g. 0.4.7.0)
         default: 0.4.7.0
+      embed_resources:
+        description: Embed Mojang game data from the xbox-resources draft, for a playable package (true/false)
+        default: "false"
   push:
     branches: ["**"]
     tags: ["v*"]
@@ -111,12 +114,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO_PRIVATE: ${{ github.event.repository.private }}
+          EMBED_RESOURCES: ${{ inputs.embed_resources || 'false' }}
         run: |
           # Prepared by `python3 tools/xbox_asset_tool.py --auto --upload` on your machine (Mojang's files,
-          # made from your own copy). Only ever embedded when this repository is private.
+          # made from your own copy). Embedded when this repository is private, or when a manual run asks
+          # for a playable package (`embed_resources=true`); a public push build never embeds them.
           $has = 'false'
-          if ($env:REPO_PRIVATE -ne 'true') {
-            Write-Host 'Public repository: no game resources are embedded (they are Mojang files).'
+          if ($env:REPO_PRIVATE -ne 'true' -and $env:EMBED_RESOURCES -ne 'true') {
+            Write-Host 'No game resources are embedded (they are Mojang files); pass embed_resources=true for a playable package.'
           } else {
             gh release download xbox-resources --pattern resources.zip --dir . 2>&1 | Write-Host
             if ($LASTEXITCODE -eq 0 -and (Test-Path resources.zip)) {
