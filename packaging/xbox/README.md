@@ -4,10 +4,11 @@ Unofficial UWP port: the Rust game (`crates/horizon-xbox`, a staticlib) linked i
 C++/WinRT CoreWindow shell (`packaging/xbox`). It runs in Xbox **Developer Mode** (sideloaded),
 not from the Store. DirectX 12 is used for rendering.
 
-> Status: the GitHub build is green - it compiles the Rust game for UWP, links it into the shell and packs
-> **one** signed `.msix` with the game data inside (about 460 MB); the artifact `horizon-xbox-msix` is ready
-> to install. It has not been started on a console yet: if the console answers the launch with
-> `0x8027025B`, read section 4 before anything else.
+> Status: it runs on an Xbox Series S. The GitHub build is green - it compiles the Rust game for UWP,
+> links it into the shell and packs **one** signed `.msix` with the game data inside (about 460 MB); the
+> artifact `horizon-xbox-msix` installs from the Device Portal and starts to the title screen, rendering
+> with DirectX 12 on the console's GPU (`SraKmd_arden`). The three failures that stood in the way -
+> `0x8027025B`, the WinRT entry point, and a stack overflow inside the DX12 driver - are section 4.
 
 Mojang's files are **never** part of this repository or of the build. You add your own.
 
@@ -85,6 +86,31 @@ Two things the console reports as that same `0x8027025B`, and both bit this port
   (`WINRT_GetActivationFactory` -> `winrt_make_Horizon_App`) plus the `App.g.cpp` that `src/App.cpp`
   includes.
 
+A death *after* the view runs is not reported at all: the launch returns 200, the log stops mid-start
+and the process is simply gone. Two of those, and how they were found:
+
+* **The activation command line.** A UWP process is started by the OS, so `std::env::args()` is the
+  activation line (`-ServerName:App.AppX….mca`), not the player's options. `Options::read` parses it as
+  game options and dies on the first flag (`game/launch_options.rs`, `Options::command_line`).
+* **The stack.** `horizon-xbox-shell.log` is the only place a native fault can be seen: the game's
+  logger hands records to a writer thread, and the UWP std is built with `panic_abort`, so nothing
+  either side queued survives the abort. With the shell logging faults (`__try/__except` on the game
+  thread, plus a vectored handler resolved from `kernelbase.dll`, which the UWP headers do not declare),
+  the start ended in
+
+  ```
+  !!! exception on the game thread: code 0xC00000FD at … in C:\Windows\SYSTEM32\newbe_xs.DLL
+  ```
+
+  `0xC00000FD` is `STATUS_STACK_OVERFLOW` and `newbe_xs.dll` is the console's DirectX 12 user-mode
+  driver, so the overflow was inside adapter enumeration - the first place the game talks to the driver.
+  The shell starts the game thread with `std::thread`, which asks for the image's default stack, and the
+  default was 1 MB. `HorizonXbox.vcxproj` now sets `/STACK` to 64 MB (a reserve, committed as used), and
+  `RUST_MIN_STACK` gives the threads Rust starts the same room.
+
+`tools/xbox-cycle.sh` is the whole loop in one command: download the newest artifact, install, launch,
+and print the shell log, the game log and `panic.log`.
+
 ## Files
 
 | Path | What |
@@ -96,3 +122,4 @@ Two things the console reports as that same `0x8027025B`, and both bit this port
 | `packaging/xbox/Package.appxmanifest` | Xbox-only manifest, `expandedResources` |
 | `tools/xbox_asset_tool.py` | finds your install, runs `horizon-prepare`, optionally uploads to the private repo |
 | `tools/xbox-deploy.sh` | Device Portal: state, install, launch, read `LocalState` logs in one script |
+| `tools/xbox-cycle.sh` | the deploy-and-look loop: newest artifact, install, launch, print the logs |

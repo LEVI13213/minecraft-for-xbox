@@ -604,6 +604,19 @@ pub(super) fn load_resources(
     })
 }
 
+/// Whether a file can be created in `dir`, probed by creating one. The package's own folder on a
+/// UWP install answers no.
+fn writable(dir: &std::path::Path) -> bool {
+    let probe = dir.join(".horizon-write-probe");
+    match std::fs::write(&probe, []) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
 /// Write the prepared folder's `horizon-data.bin` when it has none the game
 /// can use: on a thread of its own, at idle priority, once the start is done.
 /// This start has just read the folder's files (they are in the disk cache);
@@ -611,6 +624,17 @@ pub(super) fn load_resources(
 pub(super) fn write_prepared_files(root: PathBuf) {
     use horizon_core::prepared_files;
     if prepared_files::open(&root).is_some() || !root.join("horizon-resources.json").is_file() {
+        return;
+    }
+    // A UWP package's resources live in its install folder, which is read-only: the write below
+    // could only fail, and `prepared_files::write` reads the folder's files before it does. Skip
+    // it there instead of reporting an error every start.
+    if !writable(&root) {
+        log::debug!(
+            "Horizon: {} not written: {} is read-only",
+            prepared_files::FILE_NAME,
+            root.display()
+        );
         return;
     }
     let spawned = std::thread::Builder::new()

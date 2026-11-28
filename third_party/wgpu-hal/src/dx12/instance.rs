@@ -23,17 +23,13 @@ impl crate::Instance for super::Instance {
         // Create DeviceFactory first so we know which debug path to use
         let device_factory =
             DeviceFactory::new(&lib_main, desc.backend_options.dx12.agility_sdk.as_ref())?;
-        log::info!("dx12 init: device factory ready");
 
         device_factory.enable_debug_layer(&lib_main, desc.flags);
-        log::info!("dx12 init: debug layer step done");
 
         let (lib_dxgi, factory) = auxil::dxgi::factory::create_factory(desc.flags)?;
-        log::info!("dx12 init: dxgi factory ready");
 
         // Create IDXGIFactoryMedia
         let factory_media = lib_dxgi.create_factory_media().ok();
-        log::info!("dx12 init: factory media step done");
 
         let mut supports_allow_tearing = false;
         if let Some(factory5) = factory.as_factory5() {
