@@ -354,19 +354,24 @@ impl Game<'_> {
         self.handle_option_events(events)
     }
     /// The options changes collected since the last frame, applied once: what a
-    /// press, a preset or every step of a drag asked for becomes one save, one
-    /// apply and, once the changes have settled, one rebuild of the world's
-    /// meshes (`game/settings_apply.rs`).
+    /// press, a preset or every step of a drag asked for becomes one apply, and
+    /// — once the changes have settled — one save and one rebuild of the
+    /// world's meshes (`game/settings_apply.rs`).
     pub(super) fn flush_settings(&mut self) {
         let now = std::time::Instant::now();
         if self.settings_apply.take_pending() {
-            self.settings.save(&Self::options_path());
             self.apply_settings();
             self.switch_mods();
             self.sync_native_switches();
             self.sync_pregen_option();
             self.sync_agent_control();
             self.ui.options.agent_status = self.agent_status_lines();
+        }
+        // The disk write and the world rebuild wait for the changes to settle:
+        // a drag is one save and one rebuild, not one of each a frame
+        // (`game/settings_apply.rs`).
+        if self.settings_apply.take_save(now) {
+            self.settings.save(&Self::options_path());
         }
         if self.settings_apply.take_reload(now) {
             self.all_sections_changed();

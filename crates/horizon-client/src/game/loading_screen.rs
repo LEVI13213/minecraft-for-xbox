@@ -323,6 +323,9 @@ impl Loading {
         event_loop.set_control_flow(ControlFlow::Poll);
     }
     pub(super) fn draw(&mut self) {
+        // The title options' changes for this frame's input, applied together
+        // before the frame reads them (`Game::flush_settings`, its own).
+        self.flush_menu_settings();
         let Some(size) = self
             .renderer
             .as_ref()

@@ -54,6 +54,12 @@ pub(super) struct StartupMenu {
     /// Browse mods' worker (`mod_browser`).
     mod_jobs: super::mod_browser::Jobs,
     pub perf: horizon_client::telemetry::Session,
+    /// The title options' changes, collected and applied once a frame with the
+    /// save waiting for them to settle (`game/settings_apply.rs`). The title's
+    /// options screen is the game's own, its graphics menu the same third-party
+    /// shell, so a dragged slider there would otherwise re-apply — and, on the
+    /// fullscreen option, re-enter the window mode — dozens of times a second.
+    menu_apply: super::settings_apply::SettingsApply,
 }
 
 impl StartupMenu {
@@ -540,15 +546,29 @@ impl Loading {
         self.menu.options_open = true;
     }
 
+    /// The title options' collected changes, applied once a frame with the save
+    /// waiting for them to settle: what a press or every step of a drag asked
+    /// for becomes one apply and one write, not one of each a frame
+    /// (`game/settings_apply.rs`). Run once a frame (`Self::draw`).
+    pub(super) fn flush_menu_settings(&mut self) {
+        let now = std::time::Instant::now();
+        if self.menu.menu_apply.take_pending() {
+            self.apply_menu_settings();
+        }
+        if self.menu.menu_apply.take_save(now) {
+            self.save_menu_settings();
+        }
+    }
+
     fn menu_option_events(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
-                Event::Changed => {
-                    self.save_menu_settings();
-                    self.apply_menu_settings();
-                }
-                Event::SliderDrag => {
-                    self.apply_menu_settings();
+                // A press and every step of a drag report their own change; the
+                // frame collects them and applies once, and the save waits for
+                // them to settle (`Self::flush_menu_settings`), as the game's
+                // options do (`Game::flush_settings`).
+                Event::Changed | Event::SliderDrag => {
+                    self.menu.menu_apply.changed(std::time::Instant::now());
                 }
                 Event::Close if self.menu.options.resource_error.is_some() => {}
                 Event::Close => {
