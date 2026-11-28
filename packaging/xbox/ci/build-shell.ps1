@@ -9,10 +9,16 @@ $installed = Get-ChildItem -Path "$sdkRoot\Include" -Directory | Sort-Object Nam
 if ($installed) {
   $sdkVer = $installed.Name
   Write-Host "Retargeting HorizonXbox.vcxproj to Windows SDK $sdkVer"
-  $vcxproj = Get-Content packaging/xbox/HorizonXbox.vcxproj -Raw
-  # Match both with and without Condition attribute
-  $vcxproj = $vcxproj -creplace '(<WindowsTargetPlatformVersion[^>]*>)[^<]+(</WindowsTargetPlatformVersion>)', "`$1$sdkVer`$2"
-  Set-Content packaging/xbox/HorizonXbox.vcxproj -Value $vcxproj -Encoding utf8
+  # Use PowerShell's XML parsing to safely modify the project file
+  [xml]$vcxproj = Get-Content packaging/xbox/HorizonXbox.vcxproj
+  $ns = New-Object System.Xml.XmlNamespaceManager $vcxproj.NameTable
+  $ns.AddNamespace("msb", "http://schemas.microsoft.com/developer/msbuild/2003")
+  $verNode = $vcxproj.SelectSingleNode("//msb:WindowsTargetPlatformVersion", $ns)
+  if ($verNode) {
+    $verNode.InnerText = $sdkVer
+    Write-Host "Updated WindowsTargetPlatformVersion to $sdkVer"
+  }
+  $vcxproj.Save("packaging/xbox/HorizonXbox.vcxproj")
 }
 
 nuget restore packaging/xbox/packages.config -PackagesDirectory packaging/xbox/packages
