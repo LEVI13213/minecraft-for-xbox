@@ -87,11 +87,14 @@ impl super::Adapter {
             })
             .map_err(|e| e.code());
 
+        log::info!("dx12 expose: adapter description read");
         // Create the device so that we can get the capabilities.
         let res = {
             profiling::scope!("ID3D12Device::create_device");
+            log::info!("dx12 expose: creating the device");
             device_factory.create_device(library, &adapter, Direct3D::D3D_FEATURE_LEVEL_11_0)
         };
+        log::info!("dx12 expose: device creation returned");
         if let Some(telemetry) = telemetry {
             if let Err(err) = res {
                 (telemetry.d3d12_expose_adapter)(
@@ -102,6 +105,7 @@ impl super::Adapter {
             }
         }
         let device = res.ok()?;
+        log::info!("dx12 expose: device ready");
 
         profiling::scope!("feature queries");
 
@@ -144,6 +148,7 @@ impl super::Adapter {
             }
         };
 
+        log::info!("dx12 expose: feature levels read");
         let device_name = auxil::dxgi::conv::map_adapter_name(desc.Description);
 
         let mut features_architecture = Direct3D12::D3D12_FEATURE_DATA_ARCHITECTURE::default();
@@ -210,6 +215,7 @@ impl super::Adapter {
             transient_saves_memory: Some(false),
             limit_bucket: None,
         };
+        log::info!("dx12 expose: adapter info built");
 
         let mut options = Direct3D12::D3D12_FEATURE_DATA_D3D12_OPTIONS::default();
         unsafe {
@@ -220,6 +226,7 @@ impl super::Adapter {
             )
         }
         .unwrap();
+        log::info!("dx12 expose: options read");
 
         /// Resource Binding Tiers: https://learn.microsoft.com/en-us/windows/win32/direct3d12/hardware-support#limits-dependant-on-hardware
         #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -341,6 +348,7 @@ impl super::Adapter {
             }
         };
 
+        log::info!("dx12 expose: reading the shader model");
         let mut shader_models_after_5_1 = [
             Direct3D12::D3D_SHADER_MODEL_6_9,
             Direct3D12::D3D_SHADER_MODEL_6_8,
@@ -870,6 +878,7 @@ impl super::Adapter {
             0
         };
 
+        log::info!("dx12 expose: done");
         Some(crate::ExposedAdapter {
             adapter: super::Adapter {
                 raw: adapter,

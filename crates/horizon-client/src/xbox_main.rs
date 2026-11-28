@@ -202,6 +202,9 @@ pub extern "C" fn horizon_xbox_main(
         std::env::set_var("HORIZON_GRAPHICS_API", "dx12");
         std::env::set_var("HORIZON_CACHE", home.join("horizon-cache"));
         std::env::set_var("TMPDIR", home.join("tmp"));
+        // The workers and the game's own threads start with Rust's 2 MB default otherwise, and the
+        // console's graphics driver overruns a small stack (see the vcxproj's /STACK).
+        std::env::set_var("RUST_MIN_STACK", (64 * 1024 * 1024).to_string());
     }
 
     let _ = std::env::set_current_dir(&home);

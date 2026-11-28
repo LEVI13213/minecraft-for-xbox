@@ -80,7 +80,14 @@
       <AdditionalDependencies>horizon_xbox.lib;$(RustNativeLibs);WindowsApp.lib;%(AdditionalDependencies)</AdditionalDependencies>
       <!-- Rust's std and the CRT both define a few symbols; the first definition wins. -->
       <AdditionalOptions>%(AdditionalOptions) /FORCE:MULTIPLE</AdditionalOptions>
-      <!-- 16 MB main stack is not needed: the game runs on its own thread (Rust sets its size). -->
+      <!--
+        64 MB of stack reserve, for the game thread. The shell starts it with std::thread, which
+        passes 0 to _beginthreadex: that asks for this image's default, and the default is 1 MB.
+        The Xbox DirectX 12 driver (newbe_xs.dll) overflows that inside adapter enumeration - the
+        app died with STATUS_STACK_OVERFLOW (0xC00000FD) there, before it had a device - so the
+        default has to be far bigger. It is a reserve: the OS commits the pages it actually uses.
+      -->
+      <StackReserveSize>67108864</StackReserveSize>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
