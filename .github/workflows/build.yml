@@ -28,7 +28,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-uwp-windows-msvc
-  PACKAGE_VERSION: ${{ inputs.version || '0.4.9.0' }}
+  PACKAGE_VERSION: ${{ inputs.version || '0.5.0.0' }}
 
 jobs:
   # Quick feedback (a few minutes): the C++/WinRT shell against an empty stand-in for the Rust
@@ -186,6 +186,16 @@ jobs:
             if ($LASTEXITCODE -ge 8) { throw "robocopy failed: $LASTEXITCODE" }
             if (-not (Test-Path "$layout/resources/horizon-resources.json")) { throw 'resources missing in the layout' }
             $global:LASTEXITCODE = 0
+          }
+          # Horizon's own shader packs (no Mojang data): always packed. The game seeds them into
+          # LocalState\shaderpacks on first run, where Options > Horizon Settings > Shader Packs lists them.
+          if (Test-Path 'packaging/xbox/out/Release/shaderpacks') {
+            robocopy packaging/xbox/out/Release/shaderpacks "$layout/shaderpacks" /MIR /MT:8 /NFL /NDL /NJH /NJS /NP | Out-Null
+            if ($LASTEXITCODE -ge 8) { throw "robocopy shaderpacks failed: $LASTEXITCODE" }
+            $global:LASTEXITCODE = 0
+            Write-Host "Shader packs: $((Get-ChildItem -Recurse -File $layout/shaderpacks | Measure-Object).Count) files"
+          } else {
+            Write-Host 'No shader packs in out/Release: the package will ship without them.'
           }
           # The manifest with this build's version and the certificate's subject.
           $m = Get-Content packaging/xbox/Package.appxmanifest -Raw

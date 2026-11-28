@@ -32,6 +32,9 @@
     <WindowsTargetPlatformMinVersion>10.0.18362.0</WindowsTargetPlatformMinVersion>
     <!-- The prepared game data (tools/xbox_asset_tool.py); it is copied beside the exe as app content. -->
     <GameResourcesDir Condition=" '$(GameResourcesDir)' == '' ">$(MSBuildThisFileDirectory)..\..\xbox-assets\resources</GameResourcesDir>
+    <!-- Horizon's own shader packs, committed in the repository (no Mojang data). Copied beside the
+         exe as app content; the game seeds them into LocalState\shaderpacks on first run. -->
+    <ShaderPacksDir Condition=" '$(ShaderPacksDir)' == '' ">$(MSBuildThisFileDirectory)..\..\xbox-assets\shaderpacks</ShaderPacksDir>
     <RustLibDir Condition=" '$(RustLibDir)' == '' ">$(MSBuildThisFileDirectory)..\..\target\x86_64-uwp-windows-msvc\release</RustLibDir>
     <RustNativeLibs Condition=" '$(RustNativeLibs)' == '' ">WindowsApp.lib;ws2_32.lib;bcrypt.lib;ntdll.lib</RustNativeLibs>
   </PropertyGroup>
@@ -143,6 +146,13 @@
   </Target>
   <Target Name="NoGameResources" AfterTargets="Build" Condition="!Exists('$(GameResourcesDir)\horizon-resources.json')">
     <Warning Text="No resources in $(GameResourcesDir): the package will not contain the game data (run tools/xbox_asset_tool.py)." />
+  </Target>
+  <!-- App content: the shader packs under xbox-assets/shaderpacks go to out/<config>/shaderpacks, and
+       the workflow packs that folder into the .msix. Unconditional: they are Horizon's own files, not
+       Mojang's, so they ship even when the game data does not. -->
+  <Target Name="CopyShaderPacks" AfterTargets="Build" Condition="Exists('$(ShaderPacksDir)')">
+    <Message Importance="high" Text="Embedding shader packs from $(ShaderPacksDir)" />
+    <Exec Command="robocopy &quot;$(ShaderPacksDir)&quot; &quot;$(OutDir)shaderpacks&quot; /MIR /MT:8 /NFL /NDL /NJH /NJS /NP &amp; if errorlevel 8 (exit /b 1) else (exit /b 0)" />
   </Target>
   <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
     <Error Condition="!Exists('packages\Microsoft.Windows.CppWinRT.2.0.240405.15\build\native\Microsoft.Windows.CppWinRT.props')"

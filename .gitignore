@@ -12,7 +12,10 @@
 /minecraft/
 /assets/
 # Xbox port: your own extracted Minecraft textures and sounds (tools/xbox_asset_tool.py).
-/xbox-assets/
+# `*` and the negation below keep the folder itself visible so the shader packs that ship with
+# the .msix (Horizon's own, no Mojang data) can be committed while everything else stays out.
+/xbox-assets/*
+!/xbox-assets/shaderpacks/
 /packaging/xbox/out/
 /packaging/xbox/obj/
 /packaging/xbox/packages/

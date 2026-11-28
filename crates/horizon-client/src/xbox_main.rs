@@ -55,6 +55,58 @@ fn resolve_resources(explicit: Option<&Path>, home: &Path) -> PathBuf {
     explicit.map(Path::to_path_buf).unwrap_or(local_res)
 }
 
+/// Copies the shader packs the package ships (`<install>\shaderpacks`, beside `resources`) into
+/// `LocalState\shaderpacks`, once each: a name the player already has is left untouched, so their
+/// own edits and downloads win. Horizon's own packs carry no Mojang data, so they ride in the
+/// .msix; the game's `shaderpacks` scanner then lists them beside any the player installed.
+fn seed_shader_packs(home: &Path, bundled_resources: Option<&Path>) {
+    // `bundled_resources` is `<install>\resources`; the packs sit beside it. Its parent is the
+    // package's install folder (the `resources` component is dropped).
+    let Some(from) = bundled_resources
+        .and_then(Path::parent)
+        .map(|install| install.join("shaderpacks"))
+        .filter(|dir| dir.is_dir())
+    else {
+        return;
+    };
+    let to = home.join("shaderpacks");
+    let Ok(entries) = std::fs::read_dir(&from) else {
+        log::warn!("shader packs: cannot read {}", from.display());
+        return;
+    };
+    for entry in entries.flatten() {
+        let src = entry.path();
+        let Some(name) = src.file_name() else {
+            continue;
+        };
+        let dst = to.join(name);
+        if dst.exists() {
+            continue;
+        }
+        match copy_tree(&src, &dst) {
+            Ok(()) => log::info!("Horizon: installed shader pack {}", name.to_string_lossy()),
+            Err(e) => log::warn!("shader packs: {}: {e}", src.display()),
+        }
+    }
+}
+
+/// Copies a file, or a folder and everything under it (the UWP `std` has no recursive copy).
+fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    if from.is_dir() {
+        std::fs::create_dir_all(to)?;
+        for entry in std::fs::read_dir(from)? {
+            let entry = entry?;
+            copy_tree(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        if let Some(parent) = to.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::copy(from, to).map(|_| ())
+    }
+}
+
 /// Writes a panic straight into `LocalState\panic.log`, past the buffered log.
 ///
 /// The UWP std is built with `-Z build-std=std,panic_abort` (no unwinding tables on this tier-3
@@ -211,6 +263,10 @@ pub extern "C" fn horizon_xbox_main(
     for dir in ["saves", "resourcepacks", "mods", "shaderpacks", "tmp"] {
         let _ = std::fs::create_dir_all(home.join(dir));
     }
+    // The shader packs the .msix ships (Horizon's own) become the player's, once: a pack already
+    // in LocalState\shaderpacks is left as it is, so their own edits and downloads win. They then
+    // list in Options > Horizon Settings > Shader Packs like any other.
+    seed_shader_packs(&home, explicit_res.as_deref());
 
     logging::init(&home, "Render thread");
     log::info!(

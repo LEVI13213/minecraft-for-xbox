@@ -1,0 +1,14 @@
+schema = 1
+id = "performance"
+name = "Performance"
+version = "1.0.0"
+api = "0.1"
+
+[budget]
+gpu_ms = 2.0
+
+[sky]
+file = "sky.wgsl"
+
+[material]
+file = "material.wgsl"
