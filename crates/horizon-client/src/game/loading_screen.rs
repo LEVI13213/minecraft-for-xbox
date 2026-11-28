@@ -190,6 +190,9 @@ impl Loading {
         self.window = Some(window);
     }
     pub(super) fn suspended(&mut self, _: &ActiveEventLoop) {
+        // The title options' pending write before the process may be killed: a
+        // change made a moment ago has not settled (`game/settings_apply.rs`).
+        self.flush_menu_settings_now();
         // Android: the native window goes away in the background.
         if let Some(renderer) = &mut self.renderer {
             renderer.lose_surface();

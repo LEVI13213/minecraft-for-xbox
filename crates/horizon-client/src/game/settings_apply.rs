@@ -26,40 +26,37 @@ use std::time::{Duration, Instant};
 /// How long the changes must stop before the deferred work runs.
 pub(super) const SETTLE: Duration = Duration::from_millis(200);
 
-/// Whether a settle timer of `last` has run out by `now`: never touched, or
-/// quiet for [`SETTLE`].
-fn settled(last: Option<Instant>, now: Instant) -> bool {
-    last.is_none_or(|t| now.duration_since(t) >= SETTLE)
+/// Whether a settle timer started at `at` has run out by `now`.
+fn settled(at: Instant, now: Instant) -> bool {
+    now.duration_since(at) >= SETTLE
 }
 
 /// The changes the options screens made, waiting to be applied.
+///
+/// Each deferred concern is a single `Option`: `Some(when)` means the work is
+/// owed and when the burst's last change arrived, `None` that it is done, so
+/// there is no second flag to fall out of step with the stamp.
 #[derive(Default)]
 pub(super) struct SettingsApply {
     /// A change arrived since the last apply.
     pending: bool,
-    /// `options.txt` is stale: a change arrived since the last save.
-    save: bool,
-    /// When the last change arrived (the save's settle timer).
-    save_last: Option<Instant>,
-    /// The world's meshes are stale: a reloading setting changed.
-    reload: bool,
-    /// When the last reloading change arrived (the rebuild's settle timer).
-    reload_last: Option<Instant>,
+    /// `options.txt` has not seen the changes made since this instant.
+    save_at: Option<Instant>,
+    /// A reloading setting changed at this instant: the meshes are stale.
+    reload_at: Option<Instant>,
 }
 
 impl SettingsApply {
     /// A change arrived (`Event::Changed` or `Event::SliderDrag`).
     pub(super) fn changed(&mut self, now: Instant) {
         self.pending = true;
-        self.save = true;
-        self.save_last = Some(now);
+        self.save_at = Some(now);
     }
 
     /// A setting that meshes the world again changed (`Game::apply_settings`).
     /// The apply that found it already marked the save.
     pub(super) fn world_changed(&mut self, now: Instant) {
-        self.reload = true;
-        self.reload_last = Some(now);
+        self.reload_at = Some(now);
     }
 
     /// Whether a frame's collected changes are ready to be applied: taken once.
@@ -69,22 +66,26 @@ impl SettingsApply {
 
     /// Whether `options.txt` may be written now: the changes settled. Taken once.
     pub(super) fn take_save(&mut self, now: Instant) -> bool {
-        if !self.save || !settled(self.save_last, now) {
-            return false;
+        let due = self.save_at.is_some_and(|at| settled(at, now));
+        if due {
+            self.save_at = None;
         }
-        self.save = false;
-        self.save_last = None;
-        true
+        due
+    }
+
+    /// Write `options.txt` now, whatever the settle timer says: a suspend or a
+    /// quit must not lose the last change. Taken once; `false` with nothing owed.
+    pub(super) fn take_save_now(&mut self) -> bool {
+        self.save_at.take().is_some()
     }
 
     /// Whether the world's meshes may be rebuilt now: the changes settled. Taken once.
     pub(super) fn take_reload(&mut self, now: Instant) -> bool {
-        if !self.reload || !settled(self.reload_last, now) {
-            return false;
+        let due = self.reload_at.is_some_and(|at| settled(at, now));
+        if due {
+            self.reload_at = None;
         }
-        self.reload = false;
-        self.reload_last = None;
-        true
+        due
     }
 }
 
@@ -139,6 +140,17 @@ mod tests {
         );
         assert!(apply.take_save(start + Duration::from_millis(600 + 200)));
         assert!(!apply.take_save(start + Duration::from_millis(900)), "one write");
+    }
+
+    #[test]
+    fn a_suspend_writes_the_change_it_has_not_settled() {
+        let mut apply = SettingsApply::default();
+        let start = Instant::now();
+        apply.changed(start);
+        // Suspended a frame later: the settle timer would not have fired.
+        assert!(!apply.take_save(start + Duration::from_millis(16)));
+        assert!(apply.take_save_now(), "the pending write goes out on suspend");
+        assert!(!apply.take_save_now(), "and only once");
     }
 
     #[test]

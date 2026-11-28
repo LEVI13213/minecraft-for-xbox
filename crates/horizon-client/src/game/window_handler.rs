@@ -470,6 +470,10 @@ impl ApplicationHandler for Game<'_> {
                 let reply = self.owner_console_command("save-all flush");
                 log::info!("Horizon: saved on going to the background: {reply:?}");
             }
+            // The options' pending write too (`game/settings_apply.rs`).
+            if self.settings_apply.take_save_now() {
+                self.settings.save(&Self::options_path());
+            }
             if let Some(server) = &self.integrated {
                 server.set_paused(true);
             }
@@ -494,6 +498,12 @@ impl ApplicationHandler for Game<'_> {
             if self.integrated.is_some() && self.title.is_none() {
                 let reply = self.owner_console_command("save-all flush");
                 log::info!("Horizon: saved on suspend: {reply:?}");
+            }
+            // The options' pending write too: a change made a moment before the
+            // suspend has not settled, and the console may kill the title next
+            // (`game/settings_apply.rs`).
+            if self.settings_apply.take_save_now() {
+                self.settings.save(&Self::options_path());
             }
             if let Some(server) = &self.integrated {
                 server.set_paused(true);

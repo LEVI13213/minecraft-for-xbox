@@ -358,7 +358,6 @@ impl Game<'_> {
     /// — once the changes have settled — one save and one rebuild of the
     /// world's meshes (`game/settings_apply.rs`).
     pub(super) fn flush_settings(&mut self) {
-        let now = std::time::Instant::now();
         if self.settings_apply.take_pending() {
             self.apply_settings();
             self.switch_mods();
@@ -369,7 +368,10 @@ impl Game<'_> {
         }
         // The disk write and the world rebuild wait for the changes to settle:
         // a drag is one save and one rebuild, not one of each a frame
-        // (`game/settings_apply.rs`).
+        // (`game/settings_apply.rs`). The instant is taken after the apply
+        // above, which stamps a reloading change as it found it — `now` read
+        // before it would be older than that stamp.
+        let now = std::time::Instant::now();
         if self.settings_apply.take_save(now) {
             self.settings.save(&Self::options_path());
         }

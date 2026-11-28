@@ -560,6 +560,14 @@ impl Loading {
         }
     }
 
+    /// The title options' owed write, now, without waiting for it to settle: a
+    /// suspend or a quit may not give another frame (`game/settings_apply.rs`).
+    pub(super) fn flush_menu_settings_now(&mut self) {
+        if self.menu.menu_apply.take_save_now() {
+            self.save_menu_settings();
+        }
+    }
+
     fn menu_option_events(&mut self, events: Vec<Event>) {
         for event in events {
             match event {
