@@ -353,21 +353,34 @@ impl Game<'_> {
         let events = self.ui.options.bind_mouse(&mut self.settings, button);
         self.handle_option_events(events)
     }
+    /// The options changes collected since the last frame, applied once: what a
+    /// press, a preset or every step of a drag asked for becomes one save, one
+    /// apply and, once the changes have settled, one rebuild of the world's
+    /// meshes (`game/settings_apply.rs`).
+    pub(super) fn flush_settings(&mut self) {
+        let now = std::time::Instant::now();
+        if self.settings_apply.take_pending() {
+            self.settings.save(&Self::options_path());
+            self.apply_settings();
+            self.switch_mods();
+            self.sync_native_switches();
+            self.sync_pregen_option();
+            self.sync_agent_control();
+            self.ui.options.agent_status = self.agent_status_lines();
+        }
+        if self.settings_apply.take_reload(now) {
+            self.all_sections_changed();
+        }
+    }
     pub(super) fn handle_option_events(&mut self, events: Vec<Event>) -> Result<()> {
         for e in events {
             match e {
                 Event::ButtonClick => self.audio.play_button_click(),
-                Event::Changed => {
-                    self.settings.save(&Self::options_path());
-                    self.apply_settings();
-                    self.switch_mods();
-                    self.sync_native_switches();
-                    self.sync_pregen_option();
-                    self.sync_agent_control();
-                    self.ui.options.agent_status = self.agent_status_lines();
-                }
-                Event::SliderDrag => {
-                    self.apply_settings();
+                // A press and every step of a drag report their own change; the
+                // frame collects them and applies once (`Game::flush_settings`),
+                // so a drag is one apply, not one a frame.
+                Event::Changed | Event::SliderDrag => {
+                    self.settings_apply.changed(std::time::Instant::now());
                 }
                 // Options.createSoundSliderOptionInstance: the preview plays
                 // only without a level (on the title screen's options).

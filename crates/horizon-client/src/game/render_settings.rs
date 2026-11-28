@@ -161,8 +161,11 @@ impl Game<'_> {
         self.streaming.cutout_leaves = self.settings.cutout_leaves;
         self.streaming.opaque_ice = self.settings.horizon.opaque_ice;
         self.streaming.leaf_culling = leaf_culling;
+        // A drag changes a reloading setting every frame: the world is meshed
+        // again once the changes settle, not under the thumb (`flush_settings`).
         if reload {
-            self.all_sections_changed();
+            self.settings_apply
+                .world_changed(std::time::Instant::now());
         }
         self.audio.master = self.settings.master_volume;
         if self.settings.sound_device != self.audio.device() {

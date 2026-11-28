@@ -438,6 +438,7 @@ mod seats;
 mod server_links;
 mod server_packs;
 mod server_travel;
+mod settings_apply;
 mod shader_packs;
 mod sheep_dye;
 mod shelf;
@@ -2865,6 +2866,9 @@ struct Game<'a> {
     /// Meshed sections waiting for an upload budget (Horizon settings).
     pending_uploads: Vec<((i32, i32, i32), horizon_client::mesher::SectionMesh)>,
     upload_pace: upload_pace::UploadPace,
+    /// The options screens' changes waiting for this frame's apply, and the
+    /// world rebuild they owe (`game/settings_apply.rs`).
+    settings_apply: settings_apply::SettingsApply,
     /// This frame's view frustum, for culling entities and block entities.
     view_frustum: Option<horizon_client::gfx::Frustum>,
     /// Whether the renderer's section-occlusion graph is active for this view.
@@ -11101,6 +11105,9 @@ impl Game<'_> {
                     self.sync_ime();
                     let now = Instant::now();
                     horizon_threads::work::tick_start();
+                    // The options screens' changes for this frame's input, applied
+                    // together before anything reads them.
+                    self.flush_settings();
                     let elapsed = now.duration_since(self.previous);
                     self.frame_ticks = elapsed.as_secs_f32() * 20.0;
                     self.previous = now;
@@ -11841,6 +11848,7 @@ impl<'a> Game<'a> {
             perf_counts: [0; 3],
             pending_uploads: Vec::new(),
             upload_pace: Default::default(),
+            settings_apply: Default::default(),
             frame_graph: Default::default(),
             extras: Default::default(),
             pvp: Default::default(),

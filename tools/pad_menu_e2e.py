@@ -1768,6 +1768,74 @@ def graphics_shell(args, name):
 PRESET = 'Horizon Preset'
 
 
+def graphics_page_rows(game):
+    """The enabled rows in the Graphics screen's list column (not its tabs, its search field,
+    its Done or the about line under the list, which is drawn disabled)."""
+    return [w for w in game.widgets()
+            if w.get('enabled') and w['kind'] in ('button', 'slider') and w['bounds'][0] > 120]
+
+
+def graphics_pad_full(args, name):
+    """Every page and every row of the Graphics screen, reached by the pad alone.
+
+    The way a player gets there: the title's Options button, the D-pad to "Video Settings..."
+    (which opens Horizon's Graphics screen), then each page, opened with A, and every one of
+    its rows walked with the D-pad. Guards the report that the graphics menu was not operable
+    with a controller: a row the pad cannot reach, or a page it cannot open, fails here.
+    """
+    game = Game(args, name)
+    check = Check()
+    try:
+        game.press_through('west')
+        for _ in range(30):
+            if (game.focused_label() or '').startswith('Video Settings'):
+                break
+            game.pad('down')
+        else:
+            raise RuntimeError('the D-pad never reached "Video Settings..." on Options')
+        game.pad('south')
+        time.sleep(SETTLE)
+        game.wait_targets()
+        check(declared(game).get('Done') is True, f'Graphics declares {declared(game)}')
+        for page in GRAPHICS_PAGES:
+            # The search field is the topmost target: up to it, then down the page list.
+            for _ in range(ROW_WALK):
+                if game.focused_label() is None:
+                    break
+                game.pad('up')
+            for _ in range(len(GRAPHICS_PAGES) + 2):
+                if (game.focused_label() or '') == page:
+                    break
+                game.pad('down')
+            else:
+                check(False, f'the D-pad never reached the {page} page')
+                continue
+            game.pad('south')
+            time.sleep(SETTLE)
+            game.wait_targets()
+            wanted = {w['label'] for w in graphics_page_rows(game)}
+            check(len(wanted) >= 1, f'{page} shows no row to reach')
+            # Back up to the search field, then right: it lands on the page's first row, and
+            # down from there walks the whole list (scrolling it as the rows go past).
+            for _ in range(ROW_WALK):
+                if game.focused_label() is None:
+                    break
+                game.pad('up')
+            game.pad('right')
+            reached = set()
+            for _ in range(2 * ROW_WALK):
+                label = game.focused_label()
+                if label is None or label in GRAPHICS_PAGES or label == 'Done':
+                    break
+                reached.add(label)
+                game.pad('down')
+            missing = sorted(wanted - reached)
+            check(not missing, f'{page}: the D-pad never reached {missing}')
+    finally:
+        game.quit()
+    return check.failures
+
+
 def shell_choice_step(args, name):
     # In a world: the arrow keys go through `horizon-ctl key`, which needs one.
     game = Game(args, name, world=True)
@@ -4686,6 +4754,7 @@ CASES = {'idle_a': idle_a, 'idle_b': idle_b, 'idle_x': idle_x, 'release': releas
          'extras_shell': extras_shell,
          'extras_shell_edges': extras_shell_edges,
          'graphics_shell': graphics_shell,
+         'graphics_pad_full': graphics_pad_full,
          'shell_choice_step': shell_choice_step,
          'shader_screens': shader_screens,
          'pack_card_options': pack_card_options,
