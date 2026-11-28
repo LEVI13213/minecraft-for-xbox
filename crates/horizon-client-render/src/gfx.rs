@@ -2368,9 +2368,21 @@ async fn open_backend(
             dx12_compiler,
         ))
     };
-    let instance = open(wgpu::Dx12Compiler::Fxc);
+
+    // On Xbox (UWP), use DXC from the start: it emits native SM 6 DXIL and
+    // builds pipelines ~10x faster than FXC. FXC's ~19 s pipeline creation
+    // triggers a GPU TDR (0x887A0005) on the Series S RDNA2 GPU.
+    #[cfg(target_vendor = "uwp")]
+    let mut instance = {
+        let dll = dx12_compiler::bundled_dll()
+            .expect("dxcompiler.dll must be beside the game on UWP");
+        open(dx12_compiler::dxc(&dll))
+    };
+    #[cfg(not(target_vendor = "uwp"))]
+    let mut instance = open(wgpu::Dx12Compiler::Fxc);
+
     log::info!("Horizon renderer: {name}: instance ready");
-    let surface = if offscreen {
+    let mut surface = if offscreen {
         None
     } else {
         match instance.create_surface(window.clone()) {
@@ -2382,6 +2394,7 @@ async fn open_backend(
         "Horizon renderer: {name}: surface {}",
         if surface.is_some() { "ready" } else { "not needed" }
     );
+
     // Every adapter the backend offers goes in the log, so a report shows which one ran when
     // a phone renders slowly (a GPU idle while the CPU works).
     let offered = instance.enumerate_adapters(backends).await;
@@ -2400,6 +2413,7 @@ async fn open_backend(
             info.driver_info
         );
     }
+
     let requested = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -2408,9 +2422,8 @@ async fn open_backend(
             ..Default::default()
         })
         .await;
-    // wgpu can rank a software adapter first; a real GPU that presents to the window is taken
-    // over it, a discrete one first.
-    let adapter = match requested {
+
+    let mut adapter = match requested {
         Ok(adapter) if allow_cpu || !is_software(adapter.get_info().device_type) => adapter,
         Ok(software) => match hardware_adapter(offered, surface.as_ref()) {
             Some(adapter) => {
@@ -2421,7 +2434,6 @@ async fn open_backend(
                 );
                 adapter
             }
-            // Refused just below (only a software adapter), so the next try runs.
             None => software,
         },
         Err(e) => match hardware_adapter(offered, surface.as_ref()) {
@@ -2429,6 +2441,7 @@ async fn open_backend(
             None => return Err(NoDevice::NoAdapter(format!("{name}: {e}"))),
         },
     };
+
     // NoAdapter, so `open_with_retry` asks again: with the non-conformant
     // adapters shown, wgpu ranks a real GPU (hasvk on Ivy Bridge or Haswell)
     // above a software one. The second try's error is final either way.
@@ -2438,27 +2451,40 @@ async fn open_backend(
             adapter.get_info().name
         )));
     }
-    // An integrated GPU on DirectX 12 compiles with DXC: the same request
-    // again, on an instance that loads the DLL beside the game. Anything that
-    // goes wrong keeps the FXC instance.
-    let forced = dx12_compiler::forced();
-    let dxc = if dx12_compiler::wants_dxc(&adapter.get_info(), forced) {
-        open_dxc(&adapter.get_info(), window, offscreen, open).await
-    } else {
-        None
+
+    // DXC handling: UWP already used it from the start; non-UWP may switch to DXC.
+    #[cfg(target_vendor = "uwp")]
+    let dxc_found = true;
+    #[cfg(not(target_vendor = "uwp"))]
+    let dxc_found = {
+        let forced = dx12_compiler::forced();
+        let dxc = if dx12_compiler::wants_dxc(&adapter.get_info(), forced) {
+            open_dxc(&adapter.get_info(), window, offscreen, open).await
+        } else {
+            None
+        };
+        let found = dxc.is_some();
+        if let Some((new_instance, new_surface, new_adapter)) = dxc {
+            instance = new_instance;
+            surface = new_surface;
+            adapter = new_adapter;
+        }
+        found
     };
-    let dxc_found = dxc.is_some();
-    let (instance, surface, adapter) = dxc.unwrap_or((instance, surface, adapter));
+
     if adapter.get_info().backend == wgpu::Backend::Dx12 {
-        crate::crash::set_detail(
-            "DirectX 12 shader compiler",
-            match (forced, dxc_found) {
+        let compiler_name = if cfg!(target_vendor = "uwp") {
+            "DXC"
+        } else {
+            match (dx12_compiler::forced(), dxc_found) {
                 (true, _) => "WGPU_DX12_COMPILER",
                 (false, true) => "DXC",
                 (false, false) => "FXC",
-            },
-        );
+            }
+        };
+        crate::crash::set_detail("DirectX 12 shader compiler", compiler_name);
     }
+
     // Adapters that could not present to the window: the next one of this backend
     // that can is tried before the next backend (#13493).
     let mut tried = Vec::new();
