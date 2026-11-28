@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Local resource tool for the Horizon Xbox port (Fedora / any Linux, Python 3 standard library only).
+"""Local resource tool for the Horizon Xbox port (Linux, macOS or Windows; Python 3 standard library only).
 
 One command, nothing to search or drag:
 
@@ -48,14 +48,19 @@ MAX_UPLOAD = 1 << 30  # 1 GiB: a client jar is ~30 MB; this only stops runaway u
 def minecraft_dir_candidates() -> list[Path]:
     home = Path.home()
     env = os.environ.get("HORIZON_MINECRAFT_DIR")
-    found = [Path(env)] if env else []
+    found = [Path(env).expanduser()] if env else []
     found += [
         home / ".minecraft",
         home / ".var/app/com.mojang.Minecraft/.minecraft",  # Flatpak launcher
         home / ".local/share/PrismLauncher",
         home / ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher",
         home / ".local/share/multimc",
+        home / "Library/Application Support/minecraft",  # macOS
+        home / "Library/Application Support/PrismLauncher",
     ]
+    appdata = os.environ.get("APPDATA")  # Windows
+    if appdata:
+        found += [Path(appdata) / ".minecraft", Path(appdata) / "PrismLauncher", Path(appdata) / "MultiMC"]
     return found
 
 
@@ -257,7 +262,16 @@ def launcher_roots() -> list[tuple[str, str, Path]]:
         ("Minecraft launcher", "minecraft", home / ".minecraft"),
         ("Minecraft launcher (Flatpak)", "minecraft", home / ".var/app/com.mojang.Minecraft/.minecraft"),
         ("Minecraft launcher (Flatpak, data)", "minecraft", home / ".var/app/com.mojang.Minecraft/data/minecraft"),
+        ("Prism Launcher (macOS)", "prism", home / "Library/Application Support/PrismLauncher"),
+        ("Minecraft launcher (macOS)", "minecraft", home / "Library/Application Support/minecraft"),
     ]
+    appdata = os.environ.get("APPDATA")  # Windows
+    if appdata:
+        out += [
+            ("Prism Launcher (Windows)", "prism", Path(appdata) / "PrismLauncher"),
+            ("MultiMC (Windows)", "prism", Path(appdata) / "MultiMC"),
+            ("Minecraft launcher (Windows)", "minecraft", Path(appdata) / ".minecraft"),
+        ]
     return out
 
 
@@ -304,8 +318,13 @@ def find_java_home() -> Path | None:
         cands.append(Path(os.environ["JAVA_HOME"]))
     cands += sorted((Path.home() / ".local/jdk").glob("jdk-*"), reverse=True)
     cands += sorted(Path("/usr/lib/jvm").glob("*"), reverse=True)
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramFiles(x86)"), os.environ.get("LOCALAPPDATA")):
+        if base:
+            cands += sorted(Path(base).glob("Eclipse Adoptium/jdk-*"), reverse=True)
+            cands += sorted(Path(base).glob("Java/jdk-*"), reverse=True)
     for c in cands:
-        if (c / "bin/javac").is_file() and (c / "bin/java").is_file():
+        if any((c / "bin" / e).is_file() for e in ("javac", "javac.exe")) and \
+           any((c / "bin" / e).is_file() for e in ("java", "java.exe")):
             return c
     return None
 
@@ -315,17 +334,29 @@ def ensure_jdk() -> Path:
     if home:
         JOB.say(f"JDK: {home}")
         return home
+    import platform
     import tarfile
     import urllib.request
+    import zipfile as _zip
 
-    dest = Path.home() / ".local/jdk"
+    dest = Path.home() / ".local" / "jdk"
     dest.mkdir(parents=True, exist_ok=True)
-    url = f"https://api.adoptium.net/v3/binary/latest/{JAVA_MAJOR}/ga/linux/x64/jdk/hotspot/normal/eclipse"
-    JOB.say(f"No JDK {JAVA_MAJOR} found: downloading Eclipse Temurin {JAVA_MAJOR} (about 140 MB) to {dest} ...")
-    archive = dest / "jdk.tar.gz"
+    os_name = {"nt": "windows", "darwin": "mac"}.get(os.name, "linux")
+    arch = "aarch64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
+    url = f"https://api.adoptium.net/v3/binary/latest/{JAVA_MAJOR}/ga/{os_name}/{arch}/jdk/hotspot/normal/eclipse"
+    JOB.say(f"No JDK {JAVA_MAJOR} found: downloading Eclipse Temurin {JAVA_MAJOR} "
+            f"({os_name}/{arch}, about 140 MB) to {dest} ...")
+    archive = dest / "jdk.download"
     urllib.request.urlretrieve(url, archive)
-    with tarfile.open(archive) as tar:
-        tar.extractall(dest, filter="data")
+    if _zip.is_zipfile(archive):  # the Windows build ships as a .zip
+        with _zip.ZipFile(archive) as z:
+            z.extractall(dest)
+    else:
+        with tarfile.open(archive) as tar:
+            try:
+                tar.extractall(dest, filter="data")
+            except TypeError:  # Python < 3.12 has no `filter=`
+                tar.extractall(dest)
     archive.unlink(missing_ok=True)
     home = find_java_home()
     if not home:
@@ -439,7 +470,12 @@ def run_auto_job(install: dict, upload: bool) -> None:
         with JOB.lock:
             JOB.fraction = 1.0
             JOB.state = "done"
-        JOB.say("Done.")
+        if upload:
+            JOB.say("Done. The next GitHub build packs these resources into the .msix.")
+        else:
+            JOB.say("Done. Your game files are in xbox-assets/resources/.")
+            JOB.say("Next: put that folder on the console (see the README, 'Put the game files on the "
+                    "console'), or run the GitHub build for one .msix that already has them inside.")
     except Exception as exc:
         JOB.say(f"Error: {exc}")
         with JOB.lock:
