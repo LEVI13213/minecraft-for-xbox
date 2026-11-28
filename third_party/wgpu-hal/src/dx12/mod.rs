@@ -89,6 +89,7 @@ mod instance;
 mod pipeline_desc;
 mod sampler;
 mod shader_compilation;
+pub mod stats;
 mod suballocation;
 mod types;
 mod view;

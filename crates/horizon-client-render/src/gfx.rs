@@ -2767,6 +2767,10 @@ impl Renderer {
         let linear_light = frame.linear_light;
         if previous.is_none() {
             startup_step(format_args!("creating the pipelines"));
+            // The start's pipelines are its longest step on a console; what they cost inside the
+            // driver is read back with `stats::totals` once they are done.
+            #[cfg(windows)]
+            wgpu::hal::dx12::stats::reset();
         }
         // A renderer on the same device takes the previous one's shader
         // modules, layouts and pipelines where they come out the same.
@@ -4915,6 +4919,19 @@ impl Renderer {
                 },
                 on_off(gpu_timer.is_some()),
             ));
+            // How much of that was the DX12 driver compiling pipelines for the GPU, and how much
+            // was the CPU work around it (naga, layouts, textures). `HORIZON_STARTUP_TRACE` says
+            // which step; this says which half.
+            #[cfg(windows)]
+            {
+                let (module_calls, module_ms, pipeline_calls, pipeline_ms, state_calls, state_ms) =
+                    wgpu::hal::dx12::stats::totals();
+                log::info!(
+                    "Horizon renderer: DX12 pipeline work: shader modules {module_calls} in {module_ms} ms, \
+                     pipelines {pipeline_calls} in {pipeline_ms} ms, of which the driver's pipeline state \
+                     {state_calls} in {state_ms} ms"
+                );
+            }
         }
         let world_primitives =
             world_primitives::WorldPrimitives::new(&device, (frame_format, linear_light));

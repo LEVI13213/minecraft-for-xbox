@@ -219,8 +219,36 @@ pub extern "C" fn horizon_xbox_main(
         home.display(),
         resources.display()
     );
+
+    // Switches the Device Portal can make. It can create and delete folders in `LocalState` but not
+    // write files, so each switch is a folder: `startup-trace` writes the start's timeline
+    // (`tools/startup_trace.py` reads it, Perfetto opens it), `spikes` logs every frame slower than
+    // 20 ms. Each costs one check here and nothing after.
+    let trace = home.join("startup-trace").is_dir();
+    let spikes = home.join("spikes").is_dir();
+    if trace || spikes {
+        // SAFETY: the game's threads start below, in `game::run_with`.
+        unsafe {
+            if trace {
+                std::env::set_var("HORIZON_STARTUP_TRACE", home.join("startup-trace.json"));
+            }
+            if spikes {
+                std::env::set_var("HORIZON_SPIKES", "20");
+            }
+        }
+        if trace {
+            log::info!("Horizon: startup trace on (startup-trace.json)");
+        }
+        if spikes {
+            log::info!("Horizon: spikes on (frames slower than 20 ms)");
+        }
+    }
+
     install_direct_panic_log(&home);
     crash::install(home.clone(), "client");
+    // The start's timeline, when the `startup-trace` switch above asked for it: the desktop entry
+    // point does this too (`entry.rs`), and the Xbox one has its own way in.
+    horizon_client::spans::startup::init(std::time::Instant::now());
 
     match std::panic::catch_unwind(std::panic::AssertUnwindSafe(game::run_with)) {
         Ok(Ok(())) => log::info!("Horizon Xbox exited cleanly"),

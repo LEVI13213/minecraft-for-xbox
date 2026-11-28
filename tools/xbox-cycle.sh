@@ -52,6 +52,9 @@ sleep 25
 echo "=== processes ==="
 XBOX=$XBOX "$HERE/xbox-deploy.sh" procs
 
+echo "=== screenshot ==="
+XBOX=$XBOX "$HERE/xbox-deploy.sh" shot "$work/screenshot.png" 2>&1 | tail -2
+
 echo "=== horizon-xbox-shell.log ==="
 XBOX=$XBOX "$HERE/xbox-deploy.sh" logs horizon-xbox-shell.log 2>/dev/null | tail -60
 echo "=== LocalState ==="

@@ -1883,6 +1883,7 @@ impl crate::Device for super::Device {
         desc: &crate::ShaderModuleDescriptor,
         shader: crate::ShaderInput,
     ) -> Result<super::ShaderModule, crate::ShaderError> {
+        let _timed = super::stats::time_shader_module();
         self.counters.shader_modules.add(1);
 
         let raw_name = desc
@@ -1929,9 +1930,9 @@ impl crate::Device for super::Device {
             super::PipelineCache,
         >,
     ) -> Result<super::RenderPipeline, crate::PipelineError> {
+        let _timed = super::stats::time_pipeline();
         let mut shader_stages = wgt::ShaderStages::empty();
-        let (topology_class, topology) = conv::map_topology(desc.primitive.topology);
-        let mut rtv_formats = [Dxgi::Common::DXGI_FORMAT_UNKNOWN;
+        let (topology_class, topology) = conv::map_topology(desc.primitive.topology);        let mut rtv_formats = [Dxgi::Common::DXGI_FORMAT_UNKNOWN;
             Direct3D12::D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT as usize];
         for (rtv_format, ct) in rtv_formats.iter_mut().zip(desc.color_targets) {
             if let Some(ct) = ct.as_ref() {
@@ -2177,6 +2178,7 @@ impl crate::Device for super::Device {
                 // Prefer stream descs where possible
                 let mut stream = stream_desc.to_stream();
                 unsafe {
+                    let _timed = super::stats::time_pipeline_state();
                     profiling::scope!("ID3D12Device2::CreatePipelineState");
                     stream.create_pipeline_state(&device).map_err(|err| {
                         crate::PipelineError::Linkage(shader_stages, err.to_string())
@@ -2186,6 +2188,7 @@ impl crate::Device for super::Device {
                 unsafe {
                     // Safety: `stream_desc` entirely outlives the `desc`.
                     let desc = stream_desc.to_graphics_pipeline_descriptor();
+                    let _timed = super::stats::time_pipeline_state();
                     self.raw.CreateGraphicsPipelineState(&desc).map_err(|err| {
                         crate::PipelineError::Linkage(shader_stages, err.to_string())
                     })?
@@ -2218,12 +2221,14 @@ impl crate::Device for super::Device {
             super::PipelineCache,
         >,
     ) -> Result<super::ComputePipeline, crate::PipelineError> {
+        let _timed = super::stats::time_pipeline();
         let blob_cs =
             self.load_shader(&desc.stage, desc.layout, naga::ShaderStage::Compute, None)?;
 
         let pair = {
             profiling::scope!("ID3D12Device::CreateComputePipelineState");
             unsafe {
+                let _timed = super::stats::time_pipeline_state();
                 self.raw.CreateComputePipelineState(
                     &Direct3D12::D3D12_COMPUTE_PIPELINE_STATE_DESC {
                         pRootSignature: borrow_optional_interface_temporarily(
