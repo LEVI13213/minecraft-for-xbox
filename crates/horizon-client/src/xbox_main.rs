@@ -252,6 +252,10 @@ pub extern "C" fn horizon_xbox_main(
         std::env::set_var("HORIZON_RESOURCES", &resources);
         std::env::set_var("HOME", &home);
         std::env::set_var("HORIZON_GRAPHICS_API", "dx12");
+        // Force DXC (DirectX Shader Compiler) on the console: it emits native SM 6 DXIL and
+        // builds pipelines in a fraction of FXC's ~19 s. Without this, the FXC path triggers
+        // a GPU TDR (0x887A0005) when the driver spends ~20 s in pipeline-state creation.
+        std::env::set_var("WGPU_DX12_COMPILER", "dxc");
         std::env::set_var("HORIZON_CACHE", home.join("horizon-cache"));
         std::env::set_var("TMPDIR", home.join("tmp"));
         // The workers and the game's own threads start with Rust's 2 MB default otherwise, and the

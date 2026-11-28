@@ -25,18 +25,10 @@ pub(super) const DLL: &str = "dxcompiler.dll";
 /// Whether `info`, opened on an FXC instance, should be opened again with DXC:
 /// an integrated GPU on DirectX 12, unless `forced` (`WGPU_DX12_COMPILER` is
 /// set, so its compiler is already the one every instance uses).
-///
-/// The Xbox Series S/X (UWP) is a *discrete* RDNA2 part, but there DXC is the
-/// one to want: it emits native SM 6 DXIL and its pipeline-state creation is a
-/// fraction of FXC's — the console's driver took ~20 s to build the ~110
-/// pipelines with FXC, and that stall is what takes the device down
-/// (`DXGI_ERROR_DEVICE_REMOVED`). `open_dxc` falls back to the FXC instance
-/// untouched if the DLL is missing or the DXC instance fails, so this is safe.
 pub(super) fn wants_dxc(info: &wgpu::AdapterInfo, forced: bool) -> bool {
     !forced
         && info.backend == wgpu::Backend::Dx12
-        && (info.device_type == wgpu::DeviceType::IntegratedGpu
-            || cfg!(target_vendor = "uwp"))
+        && info.device_type == wgpu::DeviceType::IntegratedGpu
 }
 
 /// Whether `WGPU_DX12_COMPILER` names the compiler.
