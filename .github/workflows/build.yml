@@ -29,7 +29,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-uwp-windows-msvc
-  PACKAGE_VERSION: ${{ inputs.version || '0.5.5.0' }}
+  PACKAGE_VERSION: ${{ inputs.version || '0.5.6.0' }}
   RUSTFLAGS: "-C link-arg=/OPT:REF,ICF -C codegen-units=4"
 
 jobs:
@@ -186,22 +186,6 @@ jobs:
           "PFX_PASSWORD_PLAIN=$([System.Net.NetworkCredential]::new('', $pwd).Password)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "CERT_SUBJECT=$subject" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
-      - name: Download Microsoft DXC release (for UWP DXC support)
-        run: |
-          $dxcUrl = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip"
-          $dxcZip = "$env:TEMP\dxc.zip"
-          $dxcExtract = "$env:TEMP\dxc_extract"
-          Write-Host "Downloading DXC from $dxcUrl..."
-          Invoke-WebRequest -Uri $dxcUrl -OutFile $dxcZip -UseBasicParsing
-          Write-Host "Extracting DXC..."
-          Expand-Archive -Path $dxcZip -DestinationPath $dxcExtract -Force
-          $layout = 'packaging/xbox/layout'
-          New-Item -ItemType Directory -Force $layout | Out-Null
-          Copy-Item "$dxcExtract\bin\x64\dxcompiler.dll" "$layout\dxcompiler.dll" -Force
-          Copy-Item "$dxcExtract\bin\x64\dxil.dll" "$layout\dxil.dll" -Force
-          Write-Host "DXC copied to layout:"
-          Get-ChildItem "$layout\dxcompiler.dll", "$layout\dxil.dll" | Format-Table Name, Length
-
       - name: Lay out and pack the .msix
         run: |
           $layout = 'packaging/xbox/layout'
@@ -233,6 +217,20 @@ jobs:
             Sort-Object FullName -Descending | Select-Object -First 1
           $signtool = Get-ChildItem -Path $kits -Recurse -Filter signtool.exe | Where-Object { $_.FullName -match '\\x64\\' } |
             Sort-Object FullName -Descending | Select-Object -First 1
+
+          # Download and copy Microsoft DXC release for UWP DXC support
+          $dxcUrl = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip"
+          $dxcZip = "$env:TEMP\dxc.zip"
+          $dxcExtract = "$env:TEMP\dxc_extract"
+          Write-Host "Downloading DXC from $dxcUrl..."
+          Invoke-WebRequest -Uri $dxcUrl -OutFile $dxcZip -UseBasicParsing
+          Write-Host "Extracting DXC..."
+          Expand-Archive -Path $dxcZip -DestinationPath $dxcExtract -Force
+          Copy-Item "$dxcExtract\bin\x64\dxcompiler.dll" "$layout\dxcompiler.dll" -Force
+          Copy-Item "$dxcExtract\bin\x64\dxil.dll" "$layout\dxil.dll" -Force
+          Write-Host "DXC copied to layout:"
+          Get-ChildItem "$layout\dxcompiler.dll", "$layout\dxil.dll" | Format-Table Name, Length
+
           Write-Host "makeappx: $($makeappx.FullName)"
           New-Item -ItemType Directory -Force dist | Out-Null
           & $makeappx.FullName pack /o /d $layout /p dist/Horizon-Xbox-$env:PACKAGE_VERSION-x64.msix
