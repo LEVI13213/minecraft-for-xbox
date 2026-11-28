@@ -116,7 +116,8 @@ opt-level = 3
 opt-level = 3
 
 [profile.release]
-lto = "thin"
+opt-level = 3
+lto = "fat"
 codegen-units = 1
 
 # CI build of the Xbox package: release code without thin LTO and with parallel codegen. The

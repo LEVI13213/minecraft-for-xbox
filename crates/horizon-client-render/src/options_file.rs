@@ -88,8 +88,15 @@ const MODEL_PARTS: [&str; 7] = [
 const GRAPHICS_BACKEND: &[&str] = &["default", "opengl", "vulkan"];
 const GRAPHICS_PRESET: &[&str] = &["fast", "fancy", "fabulous", "custom"];
 /// Horizon's render distance cap (vanilla stops at 32): the server protocol's
-/// view distance tops out at 127 anyway.
+/// view distance tops out at 127 anyway. A console has no desktop's swap file
+/// to lean on and shares its memory with the GPU: streaming the whole 128-chunk
+/// radius fills video and then system memory and the OS kills the title, so the
+/// cap there keeps the radius inside what it can hold. A persisted value past
+/// the cap fails the range check and falls back to the default.
+#[cfg(not(target_vendor = "uwp"))]
 pub const MAX_RENDER_DISTANCE: i32 = 128;
+#[cfg(target_vendor = "uwp")]
+pub const MAX_RENDER_DISTANCE: i32 = 16;
 const INACTIVITY: &[&str] = &["minimized", "afk"];
 const CLOUDS: &[&str] = &["false", "fast", "true"];
 const MAIN_HAND: &[&str] = &["left", "right"];
