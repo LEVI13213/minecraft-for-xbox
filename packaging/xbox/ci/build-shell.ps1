@@ -10,7 +10,8 @@ if ($installed) {
   $sdkVer = $installed.Name
   Write-Host "Retargeting HorizonXbox.vcxproj to Windows SDK $sdkVer"
   $vcxproj = Get-Content packaging/xbox/HorizonXbox.vcxproj -Raw
-  $vcxproj = $vcxproj -creplace '<WindowsTargetPlatformVersion>[^<]+</WindowsTargetPlatformVersion>', "<WindowsTargetPlatformVersion>$sdkVer</WindowsTargetPlatformVersion>"
+  # Match both with and without Condition attribute
+  $vcxproj = $vcxproj -creplace '(<WindowsTargetPlatformVersion[^>]*>)[^<]+(</WindowsTargetPlatformVersion>)', "`$1$sdkVer`$2"
   Set-Content packaging/xbox/HorizonXbox.vcxproj -Value $vcxproj -Encoding utf8
 }
 
