@@ -2,6 +2,18 @@
 param([Parameter(Mandatory)][string]$LibDir, [string]$NativeLibs = '')
 $msbuild = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' | Select-Object -First 1
 Write-Host "MSBuild: $msbuild"
+
+# Retarget the project to the SDK version actually installed on the runner (avoids MSB8036)
+$sdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10"
+$installed = Get-ChildItem -Path "$sdkRoot\Include" -Directory | Sort-Object Name -Descending | Select-Object -First 1
+if ($installed) {
+  $sdkVer = $installed.Name
+  Write-Host "Retargeting HorizonXbox.vcxproj to Windows SDK $sdkVer"
+  $vcxproj = Get-Content packaging/xbox/HorizonXbox.vcxproj -Raw
+  $vcxproj = $vcxproj -creplace '<WindowsTargetPlatformVersion>[^<]+</WindowsTargetPlatformVersion>', "<WindowsTargetPlatformVersion>$sdkVer</WindowsTargetPlatformVersion>"
+  Set-Content packaging/xbox/HorizonXbox.vcxproj -Value $vcxproj -Encoding utf8
+}
+
 nuget restore packaging/xbox/packages.config -PackagesDirectory packaging/xbox/packages
 
 # Import libraries that crates ship themselves (e.g. windows.0.52.0.lib of windows_x86_64_msvc) are not on
