@@ -1404,6 +1404,7 @@ mod tests {
             receiver,
             loaded: None,
             delivered: false,
+            touch_finger: None,
             handle: None,
             shown: false,
             ui_at: None,

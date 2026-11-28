@@ -236,6 +236,9 @@ impl Game<'_> {
         self.open_prebuilt_mods();
     }
     /// Opens the mods that are on and not open yet.
+    // The mod ABI's `Loaded::open` is `unsafe fn`: opening the library is the one
+    // unsafe step, and the only one this function takes.
+    #[allow(unsafe_code)]
     fn open_prebuilt_mods(&mut self) {
         let home = Self::options_path().with_file_name(mod_list::DIR);
         for i in 0..self.prebuilt.mods.len() {
