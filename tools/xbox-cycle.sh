@@ -29,8 +29,28 @@ echo "package: $msix"
 XBOX=$XBOX "$HERE/xbox-deploy.sh" stop >/dev/null 2>&1 || true
 XBOX=$XBOX "$HERE/xbox-deploy.sh" uninstall >/dev/null 2>&1 || true
 XBOX=$XBOX "$HERE/xbox-deploy.sh" install "$msix" "$cer"
-XBOX=$XBOX "$HERE/xbox-deploy.sh" launch
-sleep 15
+
+# A start that died before its view ran leaves a process record that refuses the next start
+# (0x80070BFD / 0x80070BFE). Kill it, and if the launch is still refused, restart the console
+# (which stays in Developer Mode) and try once more.
+echo "=== stale processes ==="
+XBOX=$XBOX "$HERE/xbox-deploy.sh" killstale
+launch=$(XBOX=$XBOX "$HERE/xbox-deploy.sh" launch 2>&1) || true
+echo "$launch"
+case $launch in
+  *"launch: 200"*) ;;
+  *)
+    echo "launch refused; restarting the console"
+    XBOX=$XBOX "$HERE/xbox-deploy.sh" reboot
+    sleep 10
+    XBOX=$XBOX "$HERE/xbox-deploy.sh" killstale
+    XBOX=$XBOX "$HERE/xbox-deploy.sh" launch || true
+    ;;
+esac
+sleep 25
+
+echo "=== processes ==="
+XBOX=$XBOX "$HERE/xbox-deploy.sh" procs
 
 echo "=== horizon-xbox-shell.log ==="
 XBOX=$XBOX "$HERE/xbox-deploy.sh" logs horizon-xbox-shell.log 2>/dev/null | tail -60

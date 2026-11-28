@@ -28,7 +28,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-uwp-windows-msvc
-  PACKAGE_VERSION: ${{ inputs.version || '0.4.8.0' }}
+  PACKAGE_VERSION: ${{ inputs.version || '0.4.9.0' }}
 
 jobs:
   # Quick feedback (a few minutes): the C++/WinRT shell against an empty stand-in for the Rust

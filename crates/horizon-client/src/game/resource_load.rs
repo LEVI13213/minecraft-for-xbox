@@ -626,9 +626,17 @@ pub(super) fn write_prepared_files(root: PathBuf) {
     if prepared_files::open(&root).is_some() || !root.join("horizon-resources.json").is_file() {
         return;
     }
-    // A UWP package's resources live in its install folder, which is read-only: the write below
-    // could only fail, and `prepared_files::write` reads the folder's files before it does. Skip
-    // it there instead of reporting an error every start.
+    // A UWP package's resources live in its own install folder. On a console that folder lets a
+    // probe file be created but refuses the file itself: writing `horizon-data.bin` there fails
+    // with "Access is denied" after the whole folder has been read. Skip it on UWP, where the
+    // folder is the package's, and keep the probe elsewhere (a folder may still be read-only).
+    if cfg!(target_vendor = "uwp") {
+        log::debug!(
+            "Horizon: {} not written: the UWP package folder",
+            prepared_files::FILE_NAME
+        );
+        return;
+    }
     if !writable(&root) {
         log::debug!(
             "Horizon: {} not written: {} is read-only",

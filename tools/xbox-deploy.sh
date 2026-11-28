@@ -2,11 +2,15 @@
 # Installs, launches and inspects Horizon on the console through the Xbox Device Portal.
 #
 #   XBOX=192.168.2.88 tools/xbox-deploy.sh state        what the console says about the package
-#   XBOX=192.168.2.88 tools/xbox-deploy.sh install dist/Horizon-Xbox-0.4.8.0-x64.msix [cert.cer]
+#   XBOX=192.168.2.88 tools/xbox-deploy.sh install dist/Horizon-Xbox-0.4.9.0-x64.msix [cert.cer]
 #   XBOX=192.168.2.88 tools/xbox-deploy.sh launch
 #   XBOX=192.168.2.88 tools/xbox-deploy.sh logs [NAME]   list LocalState, or print one file
 #   XBOX=<console> tools/xbox-deploy.sh stop
 #   XBOX=<console> tools/xbox-deploy.sh uninstall
+#   XBOX=<console> tools/xbox-deploy.sh procs      the console's HorizonXbox.exe processes
+#   XBOX=<console> tools/xbox-deploy.sh killstale  kill a stale one (a refused launch)
+#   XBOX=<console> tools/xbox-deploy.sh reboot     restart the console (still Developer Mode)
+#   XBOX=<console> tools/xbox-deploy.sh shot [f.png]  screenshot the console
 #
 # The portal is HTTPS on port 11443 with the console's own certificate (curl -k). Reads need no
 # credentials on this console; writes need the CSRF-Token cookie echoed in X-CSRF-Token.
@@ -94,7 +98,67 @@ PY
   esac
 }
 
+# The PIDs of the console's HorizonXbox.exe processes. A launch refused with 0x80070BFD/0x80070BFE
+# is one of these: a start that died before the view ran leaves a record behind that blocks the
+# next start, and only killing the process (or a reboot) clears it.
+horizon_pids() {
+  portal GET /api/resourcemanager/processes >/dev/null
+  python3 - "$BODY" <<'PY'
+import json, sys
+for p in json.load(open(sys.argv[1])).get("Processes", []):
+    if p.get("ImageName", "").lower() == "horizonxbox.exe":
+        print(p.get("ProcessId"))
+PY
+}
+
 case ${1:-} in
+procs)
+  portal GET /api/resourcemanager/processes >/dev/null
+  python3 - "$BODY" <<'PY'
+import json, sys
+for p in json.load(open(sys.argv[1])).get("Processes", []):
+    if "horizon" in p.get("ImageName", "").lower():
+        print(p.get("ImageName"), p.get("ProcessId"), "running" if p.get("IsRunning") else "stale",
+              "%.1f MB" % (p.get("PrivateWorkingSet", 0) / 1048576))
+PY
+  ;;
+killstale)
+  found=0
+  for pid in $(horizon_pids); do
+    found=1
+    portal DELETE "/api/taskmanager/process?pid=$pid" >/dev/null
+    echo "kill $pid: $(cat "$STATUS")"
+  done
+  [ "$found" = 1 ] || echo "no HorizonXbox.exe process"
+  ;;
+reboot)
+  # Clears a wedged title (and its stale process) that no kill reaches. Stays in Developer Mode:
+  # this restarts the console, it never changes the mode. The portal's answer is a dropped
+  # connection (curl reports 000), so nothing is checked here; the loop below waits for it back.
+  portal POST /api/control/restart -H "Content-Length: 0" -d "" >/dev/null 2>&1 || true
+  echo "reboot sent; waiting for the portal"
+  for _ in $(seq 1 60); do
+    sleep 5
+    if curl -sk -m 5 -o /dev/null "$BASE/api/os/info"; then echo "portal answered"; exit 0; fi
+  done
+  echo "portal did not come back" >&2
+  exit 1
+  ;;
+shot)
+  # The only way to see what a title that reports nothing is doing. The portal renders it with its
+  # own D3D device, so it can answer "Failed to take screenshot" (DXGI_ERROR_DEVICE_REMOVED) while
+  # a fullscreen swapchain owns the display; try again a moment later.
+  out=${2:-$WORK/screenshot.png}
+  for _ in 1 2 3; do
+    portal GET "/ext/screenshot?download=true&hdr=false" >/dev/null
+    [ "$(cat "$STATUS")" = 200 ] && break
+    echo "screenshot refused ($(cat "$BODY")); trying again" >&2
+    sleep 5
+  done
+  if [ "$(cat "$STATUS")" != 200 ]; then echo "screenshot refused: $(cat "$BODY")" >&2; exit 1; fi
+  cp "$BODY" "$out"
+  echo "screenshot: $out"
+  ;;
 state)
   portal GET /api/app/packagemanager/state >/dev/null
   echo "state: $(cat "$STATUS") $(cat "$BODY")"
