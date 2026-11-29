@@ -2369,10 +2369,9 @@ async fn open_backend(
         ))
     };
 
-    // On Xbox (UWP), try DXC first for surface creation (we now copy dxcompiler.dll to LocalState
-    // at startup, so bundled_dll() finds it). DXC compiles pipelines ~10x faster than FXC,
-    // avoiding the ~19 s pipeline compilation that triggers GPU TDR (0x887A0005) on Series S RDNA2.
-    // If DXC surface creation fails, fall back to FXC.
+    // On Xbox (UWP), the DXC DLL is in the signed .msix package root (beside the exe).
+    // LocalState is a writable AppContainer dir; Code Integrity blocks LoadLibrary from there.
+    // Try DXC first; if it fails (DLL not found or surface creation fails), fall back to FXC.
     #[cfg(target_vendor = "uwp")]
     let mut instance = {
         if let Some(dll) = dx12_compiler::bundled_dll() {
@@ -2388,7 +2387,7 @@ async fn open_backend(
                 }
             }
         } else {
-            log::warn!("Horizon renderer: {name}: dxcompiler.dll not found; using FXC");
+            log::warn!("Horizon renderer: {name}: dxcompiler.dll not found in package root; using FXC");
             open(wgpu::Dx12Compiler::Fxc)
         }
     };

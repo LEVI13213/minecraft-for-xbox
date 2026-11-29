@@ -38,29 +38,29 @@ pub(super) fn forced() -> bool {
 
 /// `dxcompiler.dll` beside the running executable, if it is there. An absolute
 /// path, so a copy elsewhere on `PATH` (an older Windows SDK's) is never the
-/// one loaded. On UWP, also checks the current working directory (LocalState)
-/// where the DLLs are copied at startup.
+/// one loaded.
+/// 
+/// On UWP: ONLY the package install folder (current_exe) is valid.
+/// LocalState is a writable AppContainer directory; Code Integrity blocks
+/// LoadLibrary from there (ACCESS_DENIED). The DLL must be in the signed .msix.
 pub(super) fn bundled_dll() -> Option<PathBuf> {
-    // On UWP, prefer current working directory (LocalState) where we copy DLLs at startup.
-    // The package install folder's DXC fails to create a surface on UWP.
     #[cfg(target_vendor = "uwp")]
     {
-        if let Ok(cwd) = std::env::current_dir() {
-            let dll = cwd.join(DLL);
-            if dll.is_file() {
-                return Some(dll);
-            }
-        }
+        // On UWP: ONLY the package install folder. LocalState is blocked by
+        // Code Integrity (W^X). The .msix ships dxcompiler.dll beside the exe.
+        let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+        let dll = dir.join(DLL);
+        return dll.is_file().then_some(dll);
     }
-    // First try beside the executable (normal case: Windows zip, or MSIX install folder)
+    
+    // Non-UWP: first try beside the executable (Windows zip)
     if let Some(exe) = std::env::current_exe().ok() {
         let dll = exe.parent()?.join(DLL);
         if dll.is_file() {
             return Some(dll);
         }
     }
-    // Fallback: current working directory (non-UWP)
-    #[cfg(not(target_vendor = "uwp"))]
+    // Fallback: current working directory
     if let Ok(cwd) = std::env::current_dir() {
         let dll = cwd.join(DLL);
         if dll.is_file() {

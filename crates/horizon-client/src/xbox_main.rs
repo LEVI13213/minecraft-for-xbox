@@ -59,47 +59,7 @@ fn resolve_resources(explicit: Option<&Path>, home: &Path) -> PathBuf {
 /// `LocalState\shaderpacks`, once each: a name the player already has is left untouched, so their
 /// own edits and downloads win. Horizon's own packs carry no Mojang data, so they ride in the
 /// .msix; the game's `shaderpacks` scanner then lists them beside any the player installed.
-/// Copies `dxcompiler.dll` and `dxil.dll` from the package install folder to `home` (LocalState)
-/// so that `bundled_dll()` can find them via the current working directory fallback.
-fn seed_dxc_dlls(home: &Path, bundled_resources: Option<&Path>) {
-    let debug_path = home.join("dxc_dlls_debug.txt");
-    let mut debug_content = String::new();
-    
-    let Some(install) = bundled_resources.and_then(Path::parent) else {
-        debug_content.push_str("FAILED: bundled_resources parent not found\n");
-        let _ = std::fs::write(&debug_path, debug_content);
-        return;
-    };
-    debug_content.push_str(&format!("Package install folder: {}\n", install.display()));
-    
-    for dll in ["dxcompiler.dll", "dxil.dll"] {
-        let src = install.join(dll);
-        if !src.is_file() {
-            debug_content.push_str(&format!("NOT FOUND: {} in install folder\n", dll));
-            continue;
-        }
-        let dst = home.join(dll);
-        if dst.exists() {
-            debug_content.push_str(&format!("SKIP: {} already exists in LocalState\n", dll));
-            continue;
-        }
-        match std::fs::copy(&src, &dst) {
-            Ok(_) => {
-                debug_content.push_str(&format!("COPIED: {} -> {}\n", dll, dst.display()));
-            }
-            Err(e) => {
-                debug_content.push_str(&format!("ERROR copying {}: {}\n", dll, e));
-            }
-        }
-    }
-    let _ = std::fs::write(&debug_path, debug_content);
-}
-
 fn seed_shader_packs(home: &Path, bundled_resources: Option<&Path>) {
-    // Debug: write to a file in LocalState since logging isn't initialized yet
-    let debug_path = home.join("shaderpacks_debug.txt");
-    let mut debug_content = String::new();
-    
     // `bundled_resources` is `<install>\resources`; the packs sit beside it. Its parent is the
     // package's install folder (the `resources` component is dropped).
     let Some(from) = bundled_resources
@@ -107,27 +67,13 @@ fn seed_shader_packs(home: &Path, bundled_resources: Option<&Path>) {
         .map(|install| install.join("shaderpacks"))
         .filter(|dir| dir.is_dir())
     else {
-        debug_content.push_str("FAILED: bundled_resources parent or shaderpacks dir not found\n");
-        if let Some(br) = bundled_resources {
-            debug_content.push_str(&format!("bundled_resources: {}\n", br.display()));
-            if let Some(parent) = br.parent() {
-                debug_content.push_str(&format!("parent: {}\n", parent.display()));
-                let sp = parent.join("shaderpacks");
-                debug_content.push_str(&format!("shaderpacks path: {}\n", sp.display()));
-                debug_content.push_str(&format!("shaderpacks exists: {}\n", sp.is_dir()));
-            }
-        }
-        let _ = std::fs::write(&debug_path, debug_content);
         return;
     };
-    debug_content.push_str(&format!("Found shaderpacks at: {}\n", from.display()));
     let to = home.join("shaderpacks");
     let Ok(entries) = std::fs::read_dir(&from) else {
-        debug_content.push_str(&format!("FAILED: cannot read {}\n", from.display()));
-        let _ = std::fs::write(&debug_path, debug_content);
+        log::warn!("shader packs: cannot read {}", from.display());
         return;
     };
-    debug_content.push_str(&format!("Reading entries from: {}\n", from.display()));
     for entry in entries.flatten() {
         let src = entry.path();
         let Some(name) = src.file_name() else {
@@ -135,19 +81,13 @@ fn seed_shader_packs(home: &Path, bundled_resources: Option<&Path>) {
         };
         let dst = to.join(name);
         if dst.exists() {
-            debug_content.push_str(&format!("SKIP: {} already exists in LocalState\n", name.to_string_lossy()));
             continue;
         }
         match copy_tree(&src, &dst) {
-            Ok(()) => {
-                debug_content.push_str(&format!("COPIED: {} -> {}\n", name.to_string_lossy(), dst.display()));
-            }
-            Err(e) => {
-                debug_content.push_str(&format!("ERROR copying {}: {}\n", name.to_string_lossy(), e));
-            }
+            Ok(()) => log::info!("Horizon: installed shader pack {}", name.to_string_lossy()),
+            Err(e) => log::warn!("shader packs: {}: {e}", src.display()),
         }
     }
-    let _ = std::fs::write(&debug_path, debug_content);
 }
 
 /// Copies a file, or a folder and everything under it (the UWP `std` has no recursive copy).
@@ -323,9 +263,6 @@ pub extern "C" fn horizon_xbox_main(
     for dir in ["saves", "resourcepacks", "mods", "shaderpacks", "tmp"] {
         let _ = std::fs::create_dir_all(home.join(dir));
     }
-    // Copy DXC DLLs from package install folder to LocalState so bundled_dll() can find them
-    // via the current working directory fallback (UWP current_exe() may not locate them reliably).
-    seed_dxc_dlls(&home, explicit_res.as_deref());
     // The shader packs the .msix ships (Horizon's own) become the player's, once: a pack already
     // in LocalState\shaderpacks is left as it is, so their own edits and downloads win. They then
     // list in Options > Horizon Settings > Shader Packs like any other.
