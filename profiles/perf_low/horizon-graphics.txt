@@ -1,0 +1,7 @@
+# Performance shader pack - low settings
+shaderPack=performance
+shadowDistance=0
+volumetricLighting=false
+ambientOcclusion=false
+bloom=false
+motionBlur=false

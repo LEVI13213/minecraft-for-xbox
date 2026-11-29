@@ -29,7 +29,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-uwp-windows-msvc
-  PACKAGE_VERSION: ${{ inputs.version || '0.5.12.0' }}
+  PACKAGE_VERSION: ${{ inputs.version || '0.5.13.0' }}
   RUSTFLAGS: "-C link-arg=/OPT:REF,ICF -C codegen-units=4"
 
 jobs:
@@ -218,16 +218,32 @@ jobs:
           $signtool = Get-ChildItem -Path $kits -Recurse -Filter signtool.exe | Where-Object { $_.FullName -match '\\x64\\' } |
             Sort-Object FullName -Descending | Select-Object -First 1
 
-          # Download and copy Microsoft DXC release for UWP DXC support
-          $dxcUrl = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip"
-          $dxcZip = "$env:TEMP\dxc.zip"
-          $dxcExtract = "$env:TEMP\dxc_extract"
-          Write-Host "Downloading DXC from $dxcUrl..."
-          Invoke-WebRequest -Uri $dxcUrl -OutFile $dxcZip -UseBasicParsing
-          Write-Host "Extracting DXC..."
-          Expand-Archive -Path $dxcZip -DestinationPath $dxcExtract -Force
-          Copy-Item "$dxcExtract\bin\x64\dxcompiler.dll" "$layout\dxcompiler.dll" -Force
-          Copy-Item "$dxcExtract\bin\x64\dxil.dll" "$layout\dxil.dll" -Force
+          # Copy DXC from the Windows SDK (Microsoft-signed, UWP-compatible).
+          # The GitHub DirectXShaderCompiler release DLLs link against desktop
+          # CRT (msvcp140/vcruntime140) and fail to load on Xbox UWP with
+          # ERROR_MOD_NOT_FOUND. The Windows Kits DLLs are signed and use
+          # only UWP-allowed APIs; LoadPackagedLibrary loads them from the .msix.
+          $sdkDxc = Get-ChildItem -Path $kits -Recurse -Filter dxcompiler.dll |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          $sdkDxil = Get-ChildItem -Path $kits -Recurse -Filter dxil.dll |
+            Where-Object { $_.FullName -match '\\x64\\' } |
+            Sort-Object FullName -Descending | Select-Object -First 1
+          if ($sdkDxc -and $sdkDxil) {
+            Write-Host "Using Windows SDK DXC: $($sdkDxc.FullName)"
+            Copy-Item $sdkDxc.FullName "$layout\dxcompiler.dll" -Force
+            Copy-Item $sdkDxil.FullName "$layout\dxil.dll" -Force
+          } else {
+            # Fallback: GitHub release (may not load on UWP, but better than nothing)
+            Write-Host "Windows SDK DXC not found, falling back to GitHub release..."
+            $dxcUrl = "https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.9.2609/dxc_2026_09_29.zip"
+            $dxcZip = "$env:TEMP\dxc.zip"
+            $dxcExtract = "$env:TEMP\dxc_extract"
+            Invoke-WebRequest -Uri $dxcUrl -OutFile $dxcZip -UseBasicParsing
+            Expand-Archive -Path $dxcZip -DestinationPath $dxcExtract -Force
+            Copy-Item "$dxcExtract\bin\x64\dxcompiler.dll" "$layout\dxcompiler.dll" -Force
+            Copy-Item "$dxcExtract\bin\x64\dxil.dll" "$layout\dxil.dll" -Force
+          }
           Write-Host "DXC copied to layout:"
           Get-ChildItem "$layout\dxcompiler.dll", "$layout\dxil.dll" | Format-Table Name, Length
 

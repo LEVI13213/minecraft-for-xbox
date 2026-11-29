@@ -1,0 +1,16 @@
+# Baseline: no shader pack, renderDistance 12, no dynamic resolution
+renderDistance=12
+dynamicResolution=false
+vsync=false
+fov=70
+fovSprinting=70
+guiScale=1.0
+chatVisibility=true
+brightness=0.5
+gamma=1.0
+renderClouds=true
+renderSky=true
+particles=all
+entityShadows=true
+showBlockOutline=true
+showItemNames=true

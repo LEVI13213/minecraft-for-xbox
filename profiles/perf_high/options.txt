@@ -1,0 +1,18 @@
+# Perf High: Performance shader pack, renderDistance 12, dynamicResolution targetFps:120
+renderDistance=12
+dynamicResolution=true
+dynamicResolutionTargetFps=120
+vsync=false
+fov=70
+fovSprinting=70
+guiScale=1.0
+chatVisibility=true
+brightness=0.5
+gamma=1.0
+renderClouds=true
+renderSky=true
+particles=minimal
+entityShadows=false
+showBlockOutline=true
+showItemNames=true
+shaderPack=performance

@@ -1,0 +1,7 @@
+# Fantasy shader pack
+shaderPack=fantasy
+shadowDistance=8
+volumetricLighting=true
+ambientOcclusion=true
+bloom=true
+motionBlur=false

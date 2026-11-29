@@ -361,8 +361,11 @@ impl DxcLib {
             )
                 -> windows_core::HRESULT;
 
+            #[cfg(not(target_vendor = "uwp"))]
             let func: libloading::Symbol<DxcCreateInstanceFn> =
                 self.lib.get(c"DxcCreateInstance".to_bytes())?;
+            #[cfg(target_vendor = "uwp")]
+            let func = self.lib.get::<DxcCreateInstanceFn>(c"DxcCreateInstance".to_bytes())?;
             dxc_create_instance::<T>(|clsid, iid, ppv| func(clsid, iid, ppv))
         }
     }

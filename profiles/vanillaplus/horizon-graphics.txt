@@ -1,0 +1,7 @@
+# VanillaPlus shader pack
+shaderPack=vanilla_plus
+shadowDistance=16
+volumetricLighting=true
+ambientOcclusion=true
+bloom=true
+motionBlur=false

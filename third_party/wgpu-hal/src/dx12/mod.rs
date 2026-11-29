@@ -123,11 +123,17 @@ use crate::auxil::{
     },
 };
 
+// On UWP (Xbox), LoadLibraryExW cannot load DLLs from the package because of
+// Code Integrity and because the working directory is LocalState. LoadPackagedLibrary
+// loads from the signed .msix package root by bare file name, and also resolves
+// dependent DLLs (dxil.dll) from the same package. See gfx/dx12_compiler.rs.
+#[cfg(not(target_vendor = "uwp"))]
 #[derive(Debug)]
 struct DynLib {
     inner: libloading::Library,
 }
 
+#[cfg(not(target_vendor = "uwp"))]
 impl DynLib {
     unsafe fn new<P>(filename: P) -> Result<Self, libloading::Error>
     where
@@ -149,6 +155,135 @@ impl DynLib {
             | libloading::Error::CreateCStringWithTrailing { .. } => crate::hal_internal_error(e),
             _ => crate::DeviceError::Unexpected, // could be unreachable!() but we prefer to be more robust
         })
+    }
+}
+
+/// UWP variant: holds raw module handles from LoadPackagedLibrary.
+/// `Symbol` is a raw function pointer; the library handle keeps it valid for the
+/// life of `DynLib` (the process never unloads packaged libraries).
+#[cfg(target_vendor = "uwp")]
+#[derive(Debug)]
+struct DynLib {
+    handle: isize,
+    /// dxil.dll pre-loaded so dxcompiler.dll finds it already in memory
+    /// (dxcompiler loads dxil dynamically at runtime, not via import table).
+    _dxil_handle: isize,
+}
+
+/// A symbol resolved from a packaged library. Mirrors `libloading::Symbol`
+/// (Deref to the function pointer) so callers need no cfg.
+#[cfg(target_vendor = "uwp")]
+#[derive(Debug)]
+pub struct DynSymbol<T>(T);
+
+#[cfg(target_vendor = "uwp")]
+impl<T> core::ops::Deref for DynSymbol<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+#[cfg(target_vendor = "uwp")]
+impl DynLib {
+    #[link(name = "windowsapp")]
+    unsafe extern "system" {
+        fn LoadPackagedLibrary(lpwlibfilename: *const u16, reserved: u32) -> isize;
+        fn GetProcAddress(hmodule: isize, lpprocname: *const u8) -> *const core::ffi::c_void;
+        fn FreeLibrary(hlibmodule: isize) -> i32;
+    }
+
+    unsafe fn load_packaged(name: &std::ffi::OsStr) -> Result<isize, std::io::Error> {
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<u16> = name.encode_wide().chain(core::iter::once(0)).collect();
+        let handle = unsafe { Self::LoadPackagedLibrary(wide.as_ptr(), 0) };
+        if handle == 0 {
+            Err(std::io::Error::last_os_error())
+        } else {
+            Ok(handle)
+        }
+    }
+
+    unsafe fn new<P>(filename: P) -> Result<Self, libloading::Error>
+    where
+        P: AsRef<std::ffi::OsStr>,
+    {
+        // LoadPackagedLibrary wants the bare file name, not an absolute path.
+        let path = std::path::Path::new(filename.as_ref());
+        let file_name = path.file_name().unwrap_or(filename.as_ref());
+
+        // Pre-load dxil.dll from the package so dxcompiler.dll's runtime
+        // LoadLibrary("dxil.dll") finds the already-mapped module.
+        let dxil_handle = match unsafe { Self::load_packaged(std::ffi::OsStr::new("dxil.dll")) } {
+            Ok(h) => h,
+            Err(err) => {
+                log::warn!(
+                    "wgpu-hal dx12: LoadPackagedLibrary(dxil.dll) failed: code={:?} ({err})",
+                    err.raw_os_error()
+                );
+                0
+            }
+        };
+
+        match unsafe { Self::load_packaged(file_name) } {
+            Ok(handle) => Ok(Self {
+                handle,
+                _dxil_handle: dxil_handle,
+            }),
+            Err(source) => {
+                log::error!(
+                    "wgpu-hal dx12: LoadPackagedLibrary({:?}) failed: code={:?} ({source})",
+                    file_name,
+                    source.raw_os_error()
+                );
+                if dxil_handle != 0 {
+                    unsafe { Self::FreeLibrary(dxil_handle) };
+                }
+                Err(libloading::Error::LoadLibraryExW { source })
+            }
+        }
+    }
+
+    unsafe fn get<T>(
+        &self,
+        symbol: &[u8],
+    ) -> Result<DynSymbol<T>, crate::DeviceError> {
+        let mut nul_term: Vec<u8> = Vec::with_capacity(symbol.len() + 1);
+        let ptr = if symbol.last() == Some(&0) {
+            symbol.as_ptr()
+        } else {
+            nul_term.extend_from_slice(symbol);
+            nul_term.push(0);
+            nul_term.as_ptr()
+        };
+
+        let proc = unsafe { Self::GetProcAddress(self.handle, ptr) };
+        if proc.is_null() {
+            let err = std::io::Error::last_os_error();
+            log::error!(
+                "wgpu-hal dx12: GetProcAddress({:?}) failed: code={:?} ({err})",
+                core::str::from_utf8(symbol).unwrap_or("<invalid>"),
+                err.raw_os_error()
+            );
+            return Err(crate::DeviceError::Unexpected);
+        }
+        // SAFETY: the handle (and thus the module) stays loaded for the life of
+        // self, so the function pointer remains valid; DynSymbol borrows self.
+        Ok(DynSymbol(unsafe { core::mem::transmute_copy(&proc) }))
+    }
+}
+
+#[cfg(target_vendor = "uwp")]
+impl Drop for DynLib {
+    fn drop(&mut self) {
+        unsafe {
+            if self.handle != 0 {
+                Self::FreeLibrary(self.handle);
+            }
+            if self._dxil_handle != 0 {
+                Self::FreeLibrary(self._dxil_handle);
+            }
+        }
     }
 }
 

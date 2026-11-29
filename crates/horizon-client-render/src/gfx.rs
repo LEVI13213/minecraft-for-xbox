@@ -2371,38 +2371,62 @@ async fn open_backend(
 
     // On Xbox (UWP), the DXC DLL is in the signed .msix package root (beside the exe).
     // LocalState is a writable AppContainer dir; Code Integrity blocks LoadLibrary from there.
-    // Try DXC first; if it fails (DLL not found or surface creation fails), fall back to FXC.
+    // Try DXC first; if the instance can't even be created (DLL load fails), fall back to FXC.
+    // Create the instance exactly once and the surface exactly once.
     #[cfg(target_vendor = "uwp")]
-    let mut instance = {
+    let (mut instance, mut surface) = {
         if let Some(dll) = dx12_compiler::bundled_dll() {
             log::info!("Horizon renderer: {name}: trying DXC from {}", dll.display());
-            match open(dx12_compiler::dxc(&dll)).create_surface(window.clone()) {
-                Ok(surface) => {
-                    log::info!("Horizon renderer: {name}: DXC surface ready");
-                    open(dx12_compiler::dxc(&dll))
-                }
-                Err(e) => {
-                    log::warn!("Horizon renderer: {name}: DXC surface creation failed ({e}); falling back to FXC");
-                    open(wgpu::Dx12Compiler::Fxc)
+            let dxc_instance = open(dx12_compiler::dxc(&dll));
+            if offscreen {
+                log::info!("Horizon renderer: {name}: DXC instance ready (offscreen)");
+                (dxc_instance, None)
+            } else {
+                match dxc_instance.create_surface(window.clone()) {
+                    Ok(s) => {
+                        log::info!("Horizon renderer: {name}: DXC instance + surface ready");
+                        (dxc_instance, Some(s))
+                    }
+                    Err(e) => {
+                        log::warn!("Horizon renderer: {name}: DXC failed ({e}); falling back to FXC");
+                        let fxc_instance = open(wgpu::Dx12Compiler::Fxc);
+                        match fxc_instance.create_surface(window.clone()) {
+                            Ok(s) => (fxc_instance, Some(s)),
+                            Err(e2) => return Err(NoDevice::Failed(format!("{name} surface: {e2}"))),
+                        }
+                    }
                 }
             }
         } else {
             log::warn!("Horizon renderer: {name}: dxcompiler.dll not found in package root; using FXC");
-            open(wgpu::Dx12Compiler::Fxc)
+            let fxc_instance = open(wgpu::Dx12Compiler::Fxc);
+            let s = if offscreen {
+                None
+            } else {
+                match fxc_instance.create_surface(window.clone()) {
+                    Ok(s) => Some(s),
+                    Err(e) => return Err(NoDevice::Failed(format!("{name} surface: {e}"))),
+                }
+            };
+            (fxc_instance, s)
         }
     };
     #[cfg(not(target_vendor = "uwp"))]
-    let mut instance = open(wgpu::Dx12Compiler::Fxc);
+    let (mut instance, mut surface) = {
+        let inst = open(wgpu::Dx12Compiler::Fxc);
+        log::info!("Horizon renderer: {name}: instance ready");
+        let surf = if offscreen {
+            None
+        } else {
+            match inst.create_surface(window.clone()) {
+                Ok(surface) => Some(surface),
+                Err(e) => return Err(NoDevice::Failed(format!("{name} surface: {e}"))),
+            }
+        };
+        (inst, surf)
+    };
 
     log::info!("Horizon renderer: {name}: instance ready");
-    let mut surface = if offscreen {
-        None
-    } else {
-        match instance.create_surface(window.clone()) {
-            Ok(surface) => Some(surface),
-            Err(e) => return Err(NoDevice::Failed(format!("{name} surface: {e}"))),
-        }
-    };
     log::info!(
         "Horizon renderer: {name}: surface {}",
         if surface.is_some() { "ready" } else { "not needed" }

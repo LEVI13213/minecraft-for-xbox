@@ -1,0 +1,6 @@
+# Baseline graphics settings
+shadowDistance=0
+volumetricLighting=false
+ambientOcclusion=false
+bloom=false
+motionBlur=false
