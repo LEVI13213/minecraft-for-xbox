@@ -2369,11 +2369,29 @@ async fn open_backend(
         ))
     };
 
-    // On Xbox (UWP), start with FXC for surface creation (DXC fails to create a surface on UWP),
-    // then switch to DXC for integrated GPUs (Series S RDNA2) to avoid ~19 s pipeline compilation
-    // that triggers GPU TDR (0x887A0005). The switch creates a new DXC instance and surface.
+    // On Xbox (UWP), try DXC first for surface creation (we now copy dxcompiler.dll to LocalState
+    // at startup, so bundled_dll() finds it). DXC compiles pipelines ~10x faster than FXC,
+    // avoiding the ~19 s pipeline compilation that triggers GPU TDR (0x887A0005) on Series S RDNA2.
+    // If DXC surface creation fails, fall back to FXC.
     #[cfg(target_vendor = "uwp")]
-    let mut instance = open(wgpu::Dx12Compiler::Fxc);
+    let mut instance = {
+        if let Some(dll) = dx12_compiler::bundled_dll() {
+            log::info!("Horizon renderer: {name}: trying DXC from {}", dll.display());
+            match open(dx12_compiler::dxc(&dll)).create_surface(window.clone()) {
+                Ok(surface) => {
+                    log::info!("Horizon renderer: {name}: DXC surface ready");
+                    open(dx12_compiler::dxc(&dll))
+                }
+                Err(e) => {
+                    log::warn!("Horizon renderer: {name}: DXC surface creation failed ({e}); falling back to FXC");
+                    open(wgpu::Dx12Compiler::Fxc)
+                }
+            }
+        } else {
+            log::warn!("Horizon renderer: {name}: dxcompiler.dll not found; using FXC");
+            open(wgpu::Dx12Compiler::Fxc)
+        }
+    };
     #[cfg(not(target_vendor = "uwp"))]
     let mut instance = open(wgpu::Dx12Compiler::Fxc);
 
@@ -2448,8 +2466,9 @@ async fn open_backend(
         )));
     }
 
-    // DXC handling: on UWP and non-UWP, switch to DXC for integrated GPUs to avoid
-    // FXC's slow pipeline compilation that triggers GPU TDR on Series S RDNA2.
+    // On non-UWP, we may still want to switch to DXC for integrated GPUs.
+    // On UWP, we already tried DXC first; if it worked, we're using it.
+    #[cfg(not(target_vendor = "uwp"))]
     let dxc_found = {
         let forced = dx12_compiler::forced();
         let dxc = if dx12_compiler::wants_dxc(&adapter.get_info(), forced) {
@@ -2464,6 +2483,12 @@ async fn open_backend(
             adapter = new_adapter;
         }
         found
+    };
+    #[cfg(target_vendor = "uwp")]
+    let dxc_found = {
+        let info = adapter.get_info();
+        let forced = dx12_compiler::forced();
+        dx12_compiler::wants_dxc(&info, forced) && info.backend == wgpu::Backend::Dx12
     };
 
     if adapter.get_info().backend == wgpu::Backend::Dx12 {
