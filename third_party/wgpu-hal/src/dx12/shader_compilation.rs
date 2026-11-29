@@ -47,32 +47,26 @@ impl CompilerContainer {
     }
 
     pub(super) fn new_dynamic_dxc(dxc_path: PathBuf) -> Result<Self, GetContainerError> {
-        #[cfg(target_vendor = "uwp")]
-        {
-            let _ = dxc_path;
-            return Err(GetContainerError::Device(crate::DeviceError::Unexpected));
-        }
-        #[cfg(not(target_vendor = "uwp"))]
-        {
-            let dxc = DxcLib::new_dynamic(dxc_path)
-                .map_err(|e| GetContainerError::FailedToLoad("dxcompiler.dll", e))?;
+        // On UWP the DLL is loaded via LoadPackagedLibrary from the signed .msix
+        // package root (see DynLib in mod.rs); dxc_path's file name is what counts.
+        let dxc = DxcLib::new_dynamic(dxc_path)
+            .map_err(|e| GetContainerError::FailedToLoad("dxcompiler.dll", e))?;
 
-            let compiler = dxc.create_instance::<Dxc::IDxcCompiler3>()?;
+        let compiler = dxc.create_instance::<Dxc::IDxcCompiler3>()?;
 
-            let (mut major, mut minor) = (1, 0);
-            // DXC 1.0 didn't support this. If the cast fails assume it is DXC 1.0.
-            if let Ok(version_info) = compiler.cast::<Dxc::IDxcVersionInfo>() {
-                unsafe {
-                    version_info.GetVersion(&mut major, &mut minor).unwrap();
-                }
+        let (mut major, mut minor) = (1, 0);
+        // DXC 1.0 didn't support this. If the cast fails assume it is DXC 1.0.
+        if let Ok(version_info) = compiler.cast::<Dxc::IDxcVersionInfo>() {
+            unsafe {
+                version_info.GetVersion(&mut major, &mut minor).unwrap();
             }
-
-            Ok(Self::DynamicDxc(CompilerDynamicDxc {
-                max_shader_model: wgt::DxcShaderModel::from_dxc_version(major, minor),
-                compiler,
-                _dxc: dxc,
-            }))
         }
+
+        Ok(Self::DynamicDxc(CompilerDynamicDxc {
+            max_shader_model: wgt::DxcShaderModel::from_dxc_version(major, minor),
+            compiler,
+            _dxc: dxc,
+        }))
     }
 
     /// Creates a [`CompilerContainer`] that delegates to the statically-linked version of DXC.
