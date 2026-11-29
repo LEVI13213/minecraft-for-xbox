@@ -2369,15 +2369,11 @@ async fn open_backend(
         ))
     };
 
-    // On Xbox (UWP), use DXC from the start: it emits native SM 6 DXIL and
-    // builds pipelines ~10x faster than FXC. FXC's ~19 s pipeline creation
-    // triggers a GPU TDR (0x887A0005) on the Series S RDNA2 GPU.
+    // On Xbox (UWP), start with FXC for surface creation (DXC fails to create a surface on UWP),
+    // then switch to DXC for integrated GPUs (Series S RDNA2) to avoid ~19 s pipeline compilation
+    // that triggers GPU TDR (0x887A0005). The switch creates a new DXC instance and surface.
     #[cfg(target_vendor = "uwp")]
-    let mut instance = {
-        let dll = dx12_compiler::bundled_dll()
-            .expect("dxcompiler.dll must be beside the game on UWP");
-        open(dx12_compiler::dxc(&dll))
-    };
+    let mut instance = open(wgpu::Dx12Compiler::Fxc);
     #[cfg(not(target_vendor = "uwp"))]
     let mut instance = open(wgpu::Dx12Compiler::Fxc);
 
@@ -2452,10 +2448,8 @@ async fn open_backend(
         )));
     }
 
-    // DXC handling: UWP already used it from the start; non-UWP may switch to DXC.
-    #[cfg(target_vendor = "uwp")]
-    let dxc_found = true;
-    #[cfg(not(target_vendor = "uwp"))]
+    // DXC handling: on UWP and non-UWP, switch to DXC for integrated GPUs to avoid
+    // FXC's slow pipeline compilation that triggers GPU TDR on Series S RDNA2.
     let dxc_found = {
         let forced = dx12_compiler::forced();
         let dxc = if dx12_compiler::wants_dxc(&adapter.get_info(), forced) {
@@ -2473,14 +2467,10 @@ async fn open_backend(
     };
 
     if adapter.get_info().backend == wgpu::Backend::Dx12 {
-        let compiler_name = if cfg!(target_vendor = "uwp") {
-            "DXC"
-        } else {
-            match (dx12_compiler::forced(), dxc_found) {
-                (true, _) => "WGPU_DX12_COMPILER",
-                (false, true) => "DXC",
-                (false, false) => "FXC",
-            }
+        let compiler_name = match (dx12_compiler::forced(), dxc_found) {
+            (true, _) => "WGPU_DX12_COMPILER",
+            (false, true) => "DXC",
+            (false, false) => "FXC",
         };
         crate::crash::set_detail("DirectX 12 shader compiler", compiler_name);
     }
