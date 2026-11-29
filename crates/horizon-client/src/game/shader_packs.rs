@@ -304,6 +304,11 @@ impl Game<'_> {
             || horizon_shader_api::package::is_pack(&path)
         {
             // One of Horizon's own packs (game/native_shaders.rs).
+            log::info!(
+                "shader_packs: native pack selected={selected} path={} picked={:?}",
+                path.display(),
+                self.native_shaders.picked
+            );
             self.tick_native_shader_pack(&path);
         } else if let Some(renderer) = &mut self.renderer
             && renderer.shader_pack_dimension() != Some(dimension)

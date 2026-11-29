@@ -1971,21 +1971,6 @@ pub fn dx12_shader_cache(home: &std::path::Path) -> std::path::PathBuf {
     home.join("cache").join("dx12-shaders.bin")
 }
 
-/// Prewarm the DX12 pipeline cache with known shaders on Xbox startup
-#[cfg(target_vendor = "uwp")]
-pub fn prewarm_xbox_pipeline_cache(device: &wgpu::Device, cache_path: &std::path::Path) {
-    use std::fs;
-    // Load existing cache if present
-    if let Ok(data) = fs::read(cache_path) {
-        if let Err(e) = device.load_cache(&data) {
-            log::warn!("Failed to load DX12 pipeline cache: {e}");
-        } else {
-            log::info!("DX12 pipeline cache loaded ({} bytes)", data.len());
-        }
-    }
-    // Note: wgpu doesn't expose cache saving directly; it's handled by dx12 disk_cache
-}
-
 /// The window's display connection, so the OpenGL backend creates its EGL
 /// display from the X11 or Wayland connection the window lives on. Without
 /// one, wgpu-hal falls back to `EGL_MESA_platform_surfaceless`, whose configs
@@ -7527,14 +7512,29 @@ impl Renderer {
             weather_groups: [&self.weather.entity_layout, &self.weather.time_layout],
             pbr: self.pbr_maps.as_ref().and_then(|arrays| arrays.first()),
         };
-        let (pack, labels) = native_pack::NativePack::new(
+        let pack_id = report.manifest.id.clone();
+        let pack_api = report.manifest.api;
+        let n_stages = report.stages.len();
+        log::info!(
+            "gfx: building native shader pack {pack_id} (api {pack_api:?}, {n_stages} stages)"
+        );
+        let result = native_pack::NativePack::new(
             &self.device,
             &self.queue,
             &terrain,
             report,
             &constants,
             lights,
-        )?;
+        );
+        match &result {
+            Ok((pack, labels)) => log::info!(
+                "gfx: native pack {pack_id} built: {} stages, draws={}",
+                labels.len(),
+                pack.draws()
+            ),
+            Err(e) => log::error!("gfx: native pack {pack_id} FAILED: {e}"),
+        }
+        let (pack, labels) = result?;
         self.native = pack.draws().then_some(pack);
         if self.native.is_some() {
             self.pack_post = None;
