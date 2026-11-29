@@ -159,8 +159,7 @@ impl DynLib {
 }
 
 /// UWP variant: holds raw module handles from LoadPackagedLibrary.
-/// `Symbol` is a raw function pointer; the library handle keeps it valid for the
-/// life of `DynLib` (the process never unloads packaged libraries).
+/// The handle keeps the function pointers valid for the life of `DynLib`.
 #[cfg(target_vendor = "uwp")]
 #[derive(Debug)]
 struct DynLib {
@@ -184,21 +183,25 @@ impl<T> core::ops::Deref for DynSymbol<T> {
     }
 }
 
+// Module-level externs (an extern block inside an impl does not create
+// associated functions). LoadPackagedLibrary loads by bare file name from
+// the running package's root; it rejects absolute paths with error 87.
+#[cfg(target_vendor = "uwp")]
+#[link(name = "windowsapp")]
+unsafe extern "system" {
+    fn LoadPackagedLibrary(lpwlibfilename: *const u16, reserved: u32) -> isize;
+    fn GetProcAddress(hmodule: isize, lpprocname: *const u8) -> *const core::ffi::c_void;
+    fn FreeLibrary(hlibmodule: isize) -> i32;
+}
+
 #[cfg(target_vendor = "uwp")]
 impl DynLib {
-    #[link(name = "windowsapp")]
-    unsafe extern "system" {
-        fn LoadPackagedLibrary(lpwlibfilename: *const u16, reserved: u32) -> isize;
-        fn GetProcAddress(hmodule: isize, lpprocname: *const u8) -> *const core::ffi::c_void;
-        fn FreeLibrary(hlibmodule: isize) -> i32;
-    }
-
-    unsafe fn load_packaged(name: &std::ffi::OsStr) -> Result<isize, std::io::Error> {
+    unsafe fn load_packaged(name: &std::ffi::OsStr) -> Result<isize, u32> {
         use std::os::windows::ffi::OsStrExt;
         let wide: Vec<u16> = name.encode_wide().chain(core::iter::once(0)).collect();
-        let handle = unsafe { Self::LoadPackagedLibrary(wide.as_ptr(), 0) };
+        let handle = unsafe { LoadPackagedLibrary(wide.as_ptr(), 0) };
         if handle == 0 {
-            Err(std::io::Error::last_os_error())
+            Err(std::io::Error::last_os_error().raw_os_error().unwrap_or(0) as u32)
         } else {
             Ok(handle)
         }
@@ -216,11 +219,8 @@ impl DynLib {
         // LoadLibrary("dxil.dll") finds the already-mapped module.
         let dxil_handle = match unsafe { Self::load_packaged(std::ffi::OsStr::new("dxil.dll")) } {
             Ok(h) => h,
-            Err(err) => {
-                log::warn!(
-                    "wgpu-hal dx12: LoadPackagedLibrary(dxil.dll) failed: code={:?} ({err})",
-                    err.raw_os_error()
-                );
+            Err(code) => {
+                log::warn!("wgpu-hal dx12: LoadPackagedLibrary(dxil.dll) failed: Win32 error {code}");
                 0
             }
         };
@@ -230,16 +230,18 @@ impl DynLib {
                 handle,
                 _dxil_handle: dxil_handle,
             }),
-            Err(source) => {
+            Err(code) => {
                 log::error!(
-                    "wgpu-hal dx12: LoadPackagedLibrary({:?}) failed: code={:?} ({source})",
+                    "wgpu-hal dx12: LoadPackagedLibrary({:?}) failed: Win32 error {code}",
                     file_name,
-                    source.raw_os_error()
                 );
                 if dxil_handle != 0 {
-                    unsafe { Self::FreeLibrary(dxil_handle) };
+                    unsafe { FreeLibrary(dxil_handle) };
                 }
-                Err(libloading::Error::LoadLibraryExW { source })
+                // libloading's DlOpen takes a &CStr description.
+                let msg = std::ffi::CString::new(format!("LoadPackagedLibrary Win32 error {code}"))
+                    .unwrap_or_else(|_| std::ffi::CString::new("LoadPackagedLibrary failed").unwrap());
+                Err(libloading::Error::DlOpen { desc: msg.as_c_str().into() })
             }
         }
     }
@@ -257,13 +259,12 @@ impl DynLib {
             nul_term.as_ptr()
         };
 
-        let proc = unsafe { Self::GetProcAddress(self.handle, ptr) };
+        let proc = unsafe { GetProcAddress(self.handle, ptr) };
         if proc.is_null() {
-            let err = std::io::Error::last_os_error();
+            let code = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
             log::error!(
-                "wgpu-hal dx12: GetProcAddress({:?}) failed: code={:?} ({err})",
+                "wgpu-hal dx12: GetProcAddress({:?}) failed: Win32 error {code}",
                 core::str::from_utf8(symbol).unwrap_or("<invalid>"),
-                err.raw_os_error()
             );
             return Err(crate::DeviceError::Unexpected);
         }
@@ -278,10 +279,10 @@ impl Drop for DynLib {
     fn drop(&mut self) {
         unsafe {
             if self.handle != 0 {
-                Self::FreeLibrary(self.handle);
+                FreeLibrary(self.handle);
             }
             if self._dxil_handle != 0 {
-                Self::FreeLibrary(self._dxil_handle);
+                FreeLibrary(self._dxil_handle);
             }
         }
     }

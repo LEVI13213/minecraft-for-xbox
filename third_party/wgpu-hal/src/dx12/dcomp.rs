@@ -50,8 +50,11 @@ impl DCompLib {
             riid: *const windows_core::GUID,
             ppdcompdevice: *mut *mut ffi::c_void,
         ) -> windows_core::HRESULT;
+        #[cfg(not(target_vendor = "uwp"))]
         let func: libloading::Symbol<Fun> =
             unsafe { lib.get(c"DCompositionCreateDevice2".to_bytes()) }?;
+        #[cfg(target_vendor = "uwp")]
+        let func = unsafe { lib.get::<Fun>(c"DCompositionCreateDevice2".to_bytes()) }?;
 
         let mut res: Option<DirectComposition::IDCompositionDevice> = None;
 

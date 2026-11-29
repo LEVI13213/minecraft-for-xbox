@@ -54,3 +54,5 @@
 .horizon-keys/
 /mods/hello-android/target/
 /mods/hello-android/Cargo.lock
+out/
+.github/workflows/build.yml.bak
