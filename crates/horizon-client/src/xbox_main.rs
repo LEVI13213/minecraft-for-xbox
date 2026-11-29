@@ -282,10 +282,6 @@ pub extern "C" fn horizon_xbox_main(
     for dir in ["saves", "resourcepacks", "mods", "shaderpacks", "tmp"] {
         let _ = std::fs::create_dir_all(home.join(dir));
     }
-    // The shader packs the .msix ships (Horizon's own) become the player's, once: a pack already
-    // in LocalState\shaderpacks is left as it is, so their own edits and downloads win. They then
-    // list in Options > Horizon Settings > Shader Packs like any other.
-    seed_shader_packs(&home, explicit_res.as_deref());
 
     logging::init(&home, "Render thread");
     log::info!(
@@ -294,6 +290,12 @@ pub extern "C" fn horizon_xbox_main(
         home.display(),
         resources.display()
     );
+
+    // The shader packs the .msix ships (Horizon's own) become the player's, once: a pack already
+    // in LocalState\shaderpacks is left as it is, so their own edits and downloads win. They then
+    // list in Options > Horizon Settings > Shader Packs like any other.
+    // After logging::init so the seeding's log lines reach the file.
+    seed_shader_packs(&home, explicit_res.as_deref());
 
     // Switches the Device Portal can make. It can create and delete folders in `LocalState` but not
     // write files, so each switch is a folder: `startup-trace` writes the start's timeline
