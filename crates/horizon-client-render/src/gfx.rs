@@ -1971,6 +1971,21 @@ pub fn dx12_shader_cache(home: &std::path::Path) -> std::path::PathBuf {
     home.join("cache").join("dx12-shaders.bin")
 }
 
+/// Prewarm the DX12 pipeline cache with known shaders on Xbox startup
+#[cfg(target_vendor = "uwp")]
+pub fn prewarm_xbox_pipeline_cache(device: &wgpu::Device, cache_path: &std::path::Path) {
+    use std::fs;
+    // Load existing cache if present
+    if let Ok(data) = fs::read(cache_path) {
+        if let Err(e) = device.load_cache(&data) {
+            log::warn!("Failed to load DX12 pipeline cache: {e}");
+        } else {
+            log::info!("DX12 pipeline cache loaded ({} bytes)", data.len());
+        }
+    }
+    // Note: wgpu doesn't expose cache saving directly; it's handled by dx12 disk_cache
+}
+
 /// The window's display connection, so the OpenGL backend creates its EGL
 /// display from the X11 or Wayland connection the window lives on. Without
 /// one, wgpu-hal falls back to `EGL_MESA_platform_surfaceless`, whose configs

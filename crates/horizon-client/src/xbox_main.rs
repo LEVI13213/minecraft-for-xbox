@@ -275,7 +275,10 @@ pub extern "C" fn horizon_xbox_main(
         std::env::set_var("TMPDIR", home.join("tmp"));
         // The workers and the game's own threads start with Rust's 2 MB default otherwise, and the
         // console's graphics driver overruns a small stack (see the vcxproj's /STACK).
+        // Xbox Series S: 64 MB minimum stack for all threads (graphics driver + worker threads)
         std::env::set_var("RUST_MIN_STACK", (64 * 1024 * 1024).to_string());
+        // Ensure horizon-threads worker pool also uses large stacks
+        std::env::set_var("HORIZON_WORKER_STACK", (64 * 1024 * 1024).to_string());
     }
 
     let _ = std::env::set_current_dir(&home);

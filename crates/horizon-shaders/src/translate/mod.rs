@@ -1356,7 +1356,25 @@ fn compile(stage: &Stage, text: &str, header_lines: usize) -> Result<naga::Modul
     };
     end_returns_give_zero(&mut module);
     lengths_of_loaded_arrays(&mut module);
-    Validator::new(ValidationFlags::all(), Capabilities::all())
+    // Xbox Series S / DXC compatible capabilities:
+    // - Shader Model 6.5+ features (wave ops, ray query, mesh shaders)
+    // - No Vulkan-only features (subgroup ops beyond SM6.5, descriptor indexing)
+    // - DXIL validation rules
+    #[cfg(target_vendor = "uwp")]
+    let caps = {
+        use naga::valid::Capabilities as Caps;
+        Caps::SHADER_FLOAT16
+            | Caps::SHADER_INT16
+            | Caps::MESH_SHADER
+            | Caps::RAY_QUERY
+            | Caps::RAY_TRACING_PIPELINE
+            | Caps::SUBGROUP
+            | Caps::SUBGROUP_VERTEX_STAGE
+            | Caps::SUBGROUP_BARRIER
+    };
+    #[cfg(not(target_vendor = "uwp"))]
+    let caps = Capabilities::all();
+    Validator::new(ValidationFlags::all(), caps)
         .subgroup_operations(naga::valid::SubgroupOperationSet::all())
         .subgroup_stages(naga::valid::ShaderStages::all())
         .validate(&module)

@@ -22,6 +22,20 @@ use naga::valid::{Capabilities, ValidationFlags, Validator};
 
 mod glsl_fixups;
 
+/// Xbox Series S descriptor heap limits (Tier 2):
+/// - CBV/SRV/UAV heap: 1M descriptors
+/// - Sampler heap: 2048 descriptors
+/// - Root signature: 64 DWORDs
+/// Align block sizes to 256 bytes for optimal GPU access
+#[cfg(target_vendor = "uwp")]
+const XBOX_BLOCK_ALIGN: u64 = 256;
+#[cfg(not(target_vendor = "uwp"))]
+const XBOX_BLOCK_ALIGN: u64 = 0; // No alignment requirement on other platforms
+
+fn align_xbox(block_size: u64) -> u64 {
+    if XBOX_BLOCK_ALIGN > 0 { (block_size + XBOX_BLOCK_ALIGN - 1) / XBOX_BLOCK_ALIGN * XBOX_BLOCK_ALIGN } else { block_size }
+}
+
 /// Vanilla's uniform blocks (`shaders/include/*.glsl`) and their bindings in set 0.
 pub const BLOCKS: [(&str, u32); 4] = [
     ("Globals", 0),

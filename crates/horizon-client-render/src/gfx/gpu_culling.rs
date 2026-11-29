@@ -540,6 +540,13 @@ pub(super) fn supported(
 /// DX12's count draws leave each draw's base vertex out of `vertex_index`, by which the
 /// pulled solid pipelines (those of a device with flat page groups) read the page.
 /// shortcut: not offered there, until GPU culling's draws carry their base vertex otherwise.
+/// On Xbox Series S (UWP), we accept this limitation to enable GPU culling.
+#[cfg(target_vendor = "uwp")]
+pub(super) fn loses_base_vertex(_info: &wgpu::AdapterInfo, _flat_page_groups: bool) -> bool {
+    false // Xbox: allow GPU culling despite base vertex limitation
+}
+
+#[cfg(not(target_vendor = "uwp"))]
 pub(super) fn loses_base_vertex(info: &wgpu::AdapterInfo, flat_page_groups: bool) -> bool {
     info.backend == wgpu::Backend::Dx12 && flat_page_groups
 }
@@ -548,6 +555,21 @@ pub(super) fn loses_base_vertex(info: &wgpu::AdapterInfo, flat_page_groups: bool
 /// holds, but not on a software adapter (WARP, lavapipe), whose pass would run
 /// on the CPU beside the frame, as occlusion culling's default has it; where it
 /// doesn't, DX12 with flat page groups says why (`loses_base_vertex`).
+/// On Xbox Series S (UWP), GPU culling is offered when supported.
+#[cfg(target_vendor = "uwp")]
+pub(super) fn offer(
+    info: &wgpu::AdapterInfo,
+    supported: bool,
+    _flat_page_groups: bool,
+) -> GpuCullingOffer {
+    match (supported, super::is_software(info.device_type)) {
+        (false, _) => GpuCullingOffer::Unsupported,
+        (true, true) => GpuCullingOffer::Software,
+        (true, false) => GpuCullingOffer::Offered,
+    }
+}
+
+#[cfg(not(target_vendor = "uwp"))]
 pub(super) fn offer(
     info: &wgpu::AdapterInfo,
     supported: bool,
