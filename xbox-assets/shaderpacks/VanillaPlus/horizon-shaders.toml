@@ -9,6 +9,9 @@ shared = ["common.wgsl"]
 gpu_ms = 5.5
 
 [shadow]
+resolution = 1024
+distance = 96
+
 [reflection]
 
 [sky]

@@ -1,3 +1,12 @@
+// `opaque_color` (group 3 binding 11) is bound as a non-filterable float texture: read it with
+// `textureLoad`, never with the filtering `reflection_sampler` (wgpu rejects that pair at
+// pipeline creation). Nearest texel at the refracted screen position.
+fn fn_load_opaque(uv: vec2<f32>) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(opaque_color));
+    let texel = vec2<i32>(clamp(uv * size, vec2<f32>(0.0), size - vec2<f32>(1.0)));
+    return textureLoad(opaque_color, texel, 0).rgb;
+}
+
 fn fn_sample_colored_shadow(world_rel: vec3<f32>) -> vec3<f32> {
     if (frame.has_shadow == 0u) {
         return vec3<f32>(1.0);
@@ -53,7 +62,7 @@ fn material(input: MaterialInput) -> Surface {
     if (frame.has_reflection != 0u) {
         refl_col = textureSample(reflection, reflection_sampler, refl_uv).rgb;
     }
-    let refr_col = textureSample(opaque_color, reflection_sampler, refr_uv).rgb;
+    let refr_col = fn_load_opaque(refr_uv);
 
     if (is_water) {
         let ndotv = clamp(dot(n, view_dir), 0.0, 1.0);

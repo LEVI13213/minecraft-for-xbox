@@ -18,5 +18,6 @@ fn post(input: PostInput) -> vec4<f32> {
     let vig = 1.0 - dot(centered, centered) * 0.11;
     col *= clamp(vig, 0.82, 1.0);
 
-    return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)), input.color.a);
+    // Alpha 1: the post output is the frame; a sky pixel's input alpha must not darken it.
+    return vec4<f32>(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

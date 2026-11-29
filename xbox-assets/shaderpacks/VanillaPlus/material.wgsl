@@ -1,3 +1,13 @@
+// `opaque_color` (group 3 binding 11) is bound as a non-filterable float texture, so it must be
+// read with `textureLoad`: pairing it with the filtering `reflection_sampler` is rejected by
+// wgpu at pipeline creation ("Non-filterable float textures can't be sampled with a filtering
+// sampler"). Nearest texel at the refracted screen position.
+fn vp_load_opaque(uv: vec2<f32>) -> vec3<f32> {
+    let size = vec2<f32>(textureDimensions(opaque_color));
+    let texel = vec2<i32>(clamp(uv * size, vec2<f32>(0.0), size - vec2<f32>(1.0)));
+    return textureLoad(opaque_color, texel, 0).rgb;
+}
+
 fn vp_sample_shadow(world_rel: vec3<f32>) -> f32 {
     if (frame.has_shadow == 0u) {
         return 1.0;
@@ -43,7 +53,7 @@ fn material(input: MaterialInput) -> Surface {
     if (frame.has_reflection != 0u) {
         refl_col = textureSample(reflection, reflection_sampler, refl_uv).rgb;
     }
-    let refr_col = textureSample(opaque_color, reflection_sampler, refr_uv).rgb;
+    let refr_col = vp_load_opaque(refr_uv);
 
     var base_albedo = input.albedo.rgb * input.tint.rgb;
     var out_alpha = input.albedo.a;

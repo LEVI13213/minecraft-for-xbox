@@ -15,5 +15,6 @@ fn post(input: PostInput) -> vec4<f32> {
     let l = vp_luma(graded);
     graded = mix(vec3<f32>(l), graded, 1.07);
 
-    return vec4<f32>(clamp(graded, vec3<f32>(0.0), vec3<f32>(1.0)), input.color.a);
+    // Alpha 1: the post output is the frame; a sky pixel's input alpha must not darken it.
+    return vec4<f32>(clamp(graded, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
 }

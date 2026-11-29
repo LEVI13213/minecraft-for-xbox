@@ -16,7 +16,10 @@ fn material(input: MaterialInput) -> Surface {
         let world_xz = input.position.xz + frame.camera_position.xz;
         let shimmer = sin(world_xz.x * 2.2 + frame.time * 2.4) * cos(world_xz.y * 2.2 - frame.time * 2.0) * 0.06;
 
-        let half_v = normalize(frame.light_direction + view_dir + vec3<f32>(shimmer, 0.0, -shimmer));
+        // Safe normalize: the sum can be ~0 when light and view oppose; normalize(0) is NaN.
+        let hv = frame.light_direction + view_dir + vec3<f32>(shimmer, 0.0, -shimmer);
+        let hl2 = dot(hv, hv);
+        let half_v = select(vec3<f32>(0.0, 1.0, 0.0), hv * inverseSqrt(max(hl2, 1e-8)), hl2 > 1e-8);
         let spec = pow(max(dot(input.normal, half_v), 0.0), 96.0) * 0.95 * sky_l;
 
         let water_body = mix(base * (0.45 + 0.55 * sky_l), frame.sky_color * 0.92, fresnel * 0.75);
