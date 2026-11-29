@@ -29,7 +29,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   TARGET: x86_64-uwp-windows-msvc
-  PACKAGE_VERSION: ${{ inputs.version || '0.5.8.0' }}
+  PACKAGE_VERSION: ${{ inputs.version || '0.5.9.0' }}
   RUSTFLAGS: "-C link-arg=/OPT:REF,ICF -C codegen-units=4"
 
 jobs:
