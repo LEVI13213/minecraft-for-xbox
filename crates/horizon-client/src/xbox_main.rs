@@ -62,17 +62,36 @@ fn resolve_resources(explicit: Option<&Path>, home: &Path) -> PathBuf {
 fn seed_shader_packs(home: &Path, bundled_resources: Option<&Path>) {
     // `bundled_resources` is `<install>\resources`; the packs sit beside it. Its parent is the
     // package's install folder (the `resources` component is dropped).
+    log::info!(
+        "shader packs: seeding from bundled_resources={:?} home={}",
+        bundled_resources,
+        home.display()
+    );
     let Some(from) = bundled_resources
         .and_then(Path::parent)
         .map(|install| install.join("shaderpacks"))
         .filter(|dir| dir.is_dir())
     else {
+        // Debug: log why we bailed
+        let install = bundled_resources.and_then(Path::parent);
+        let sp = install.map(|i| i.join("shaderpacks"));
+        log::warn!(
+            "shader packs: no source dir (bundled_resources={:?}, install={:?}, shaderpacks={:?}, is_dir={})",
+            bundled_resources,
+            install,
+            sp,
+            sp.as_ref().map(|p| p.is_dir()).unwrap_or(false),
+        );
         return;
     };
+    log::info!("shader packs: copying from {}", from.display());
     let to = home.join("shaderpacks");
-    let Ok(entries) = std::fs::read_dir(&from) else {
-        log::warn!("shader packs: cannot read {}", from.display());
-        return;
+    let entries = match std::fs::read_dir(&from) {
+        Ok(e) => e,
+        Err(e) => {
+            log::warn!("shader packs: cannot read {}: {e}", from.display());
+            return;
+        }
     };
     for entry in entries.flatten() {
         let src = entry.path();

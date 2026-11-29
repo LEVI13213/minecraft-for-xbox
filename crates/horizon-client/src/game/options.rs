@@ -106,6 +106,41 @@ impl Game<'_> {
     pub(super) fn shader_packs_dir() -> std::path::PathBuf {
         Self::game_dir().join(horizon_client::shader_pack_list::DIR)
     }
+
+    /// Extra read-only directories to scan for shader packs beside the game folder's own:
+    /// on Xbox (UWP) the .msix package root's `shaderpacks/`, which the game cannot copy
+    /// to LocalState if seeding failed, but can read directly from the install location.
+    #[cfg(target_vendor = "uwp")]
+    fn extra_shader_pack_dirs() -> Vec<std::path::PathBuf> {
+        std::env::current_exe()
+            .ok()
+            .and_then(|exe| exe.parent().map(|d| d.join(horizon_client::shader_pack_list::DIR)))
+            .filter(|d| d.is_dir())
+            .into_iter()
+            .collect()
+    }
+
+    #[cfg(not(target_vendor = "uwp"))]
+    fn extra_shader_pack_dirs() -> Vec<std::path::PathBuf> {
+        Vec::new()
+    }
+
+    /// All packs from the game folder's `shaderpacks/` plus any extra dirs (package root on
+    /// UWP), de-duplicated by key, game-folder entries winning.
+    pub(super) fn scan_all_shader_packs() -> Vec<horizon_client::shader_pack_list::Entry> {
+        let mut packs = horizon_client::shader_pack_list::scan(&Self::shader_packs_dir());
+        let mut keys: std::collections::HashSet<String> =
+            packs.iter().map(|p| p.key.clone()).collect();
+        for dir in Self::extra_shader_pack_dirs() {
+            for pack in horizon_client::shader_pack_list::scan(&dir) {
+                if keys.insert(pack.key.clone()) {
+                    log::info!("Horizon: shader pack {} from package {}", pack.title, dir.display());
+                    packs.push(pack);
+                }
+            }
+        }
+        packs
+    }
     pub(super) fn gui_size(&self) -> (f32, f32) {
         let size = self
             .renderer
@@ -493,13 +528,14 @@ impl Game<'_> {
                         self.settings.save(&Self::options_path());
                     }
                     let dir = Self::shader_packs_dir();
-                    self.settings.shader_packs = horizon_client::shader_pack_list::scan(&dir);
+                    self.settings.shader_packs = Self::scan_all_shader_packs();
                     // Says whether the console actually found the packs (and where it looked):
                     // an empty list with a folder path here is a scan problem, not a menu one.
                     log::info!(
-                        "Horizon: shader packs: {} in {}",
+                        "Horizon: shader packs: {} (scanned {} + {} extra)",
                         self.settings.shader_packs.len(),
-                        dir.display()
+                        dir.display(),
+                        Self::extra_shader_pack_dirs().len()
                     );
                 }
                 // Saved; the next frame's `shader_pack_inputs` loads the pick.
