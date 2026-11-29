@@ -59,6 +59,28 @@ fn resolve_resources(explicit: Option<&Path>, home: &Path) -> PathBuf {
 /// `LocalState\shaderpacks`, once each: a name the player already has is left untouched, so their
 /// own edits and downloads win. Horizon's own packs carry no Mojang data, so they ride in the
 /// .msix; the game's `shaderpacks` scanner then lists them beside any the player installed.
+/// Copies `dxcompiler.dll` and `dxil.dll` from the package install folder to `home` (LocalState)
+/// so that `bundled_dll()` can find them via the current working directory fallback.
+fn seed_dxc_dlls(home: &Path, bundled_resources: Option<&Path>) {
+    let Some(install) = bundled_resources.and_then(Path::parent) else {
+        return;
+    };
+    for dll in ["dxcompiler.dll", "dxil.dll"] {
+        let src = install.join(dll);
+        if !src.is_file() {
+            continue;
+        }
+        let dst = home.join(dll);
+        if dst.exists() {
+            continue;
+        }
+        match std::fs::copy(&src, &dst) {
+            Ok(_) => log::info!("Horizon: copied {} to LocalState", dll),
+            Err(e) => log::warn!("DXC DLLs: failed to copy {}: {e}", dll),
+        }
+    }
+}
+
 fn seed_shader_packs(home: &Path, bundled_resources: Option<&Path>) {
     // `bundled_resources` is `<install>\resources`; the packs sit beside it. Its parent is the
     // package's install folder (the `resources` component is dropped).
@@ -263,6 +285,9 @@ pub extern "C" fn horizon_xbox_main(
     for dir in ["saves", "resourcepacks", "mods", "shaderpacks", "tmp"] {
         let _ = std::fs::create_dir_all(home.join(dir));
     }
+    // Copy DXC DLLs from package install folder to LocalState so bundled_dll() can find them
+    // via the current working directory fallback (UWP current_exe() may not locate them reliably).
+    seed_dxc_dlls(&home, explicit_res.as_deref());
     // The shader packs the .msix ships (Horizon's own) become the player's, once: a pack already
     // in LocalState\shaderpacks is left as it is, so their own edits and downloads win. They then
     // list in Options > Horizon Settings > Shader Packs like any other.

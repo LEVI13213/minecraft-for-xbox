@@ -38,10 +38,24 @@ pub(super) fn forced() -> bool {
 
 /// `dxcompiler.dll` beside the running executable, if it is there. An absolute
 /// path, so a copy elsewhere on `PATH` (an older Windows SDK's) is never the
-/// one loaded.
+/// one loaded. On UWP, also checks the current working directory (LocalState)
+/// where the DLLs are copied at startup.
 pub(super) fn bundled_dll() -> Option<PathBuf> {
-    let dll = std::env::current_exe().ok()?.parent()?.join(DLL);
-    dll.is_file().then_some(dll)
+    // First try beside the executable (normal case: Windows zip, or MSIX install folder)
+    if let Some(exe) = std::env::current_exe().ok() {
+        let dll = exe.parent()?.join(DLL);
+        if dll.is_file() {
+            return Some(dll);
+        }
+    }
+    // Fallback: current working directory (UWP: LocalState where we copy DLLs at startup)
+    if let Ok(cwd) = std::env::current_dir() {
+        let dll = cwd.join(DLL);
+        if dll.is_file() {
+            return Some(dll);
+        }
+    }
+    None
 }
 
 /// The compiler setting that loads `dll`, and fails the instance (rather
