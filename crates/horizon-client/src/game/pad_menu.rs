@@ -1447,6 +1447,16 @@ impl Game<'_> {
     /// follows its widget from frame to frame, and the OS pointer hides
     /// while the pad drives.
     pub(super) fn pad_menu_frame(&mut self, event_loop: &dyn EventLoopCtl) {
+        // Xbox: results of the system text-entry dialogs (replace what they opened with).
+        #[cfg(target_vendor = "uwp")]
+        for (old, new) in super::xbox_ime::take() {
+            for _ in old.chars() {
+                self.pad_osk_output(osk::Output::Backspace);
+            }
+            if !new.is_empty() {
+                self.pad_osk_output(osk::Output::Text(new));
+            }
+        }
         let now = Instant::now();
         let seconds = self
             .pad
@@ -2399,6 +2409,22 @@ impl Game<'_> {
         // Android: the system keyboard (android_ime) is the only one.
         if cfg!(target_os = "android") {
             return;
+        }
+        // Xbox: the system keyboard (XGameUiShowTextEntryAsync) renders the console's own
+        // overlay over the game; Horizon's OSK overlay is not used there.
+        #[cfg(target_vendor = "uwp")]
+        {
+            let current = if self.screen == Screen::Chat && self.title.is_none() {
+                self.native_chat_input()
+                    .map(|(text, _)| text)
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+            if super::xbox_ime::show(&current, 256) {
+                return;
+            }
+            log::warn!("Horizon: system keyboard unavailable, falling back to Horizon's OSK");
         }
         // Without xdg-open (macOS, Windows), Horizon's keyboard instead.
         if gamepad::steam_keyboard(self.settings.controller.keyboard)

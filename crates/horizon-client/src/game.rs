@@ -366,6 +366,8 @@ mod android_ime;
 mod android_input;
 #[cfg(target_vendor = "uwp")]
 pub mod xbox_input;
+#[cfg(target_vendor = "uwp")]
+pub mod xbox_ime;
 mod touch;
 mod perf_log;
 mod pad_craft;
