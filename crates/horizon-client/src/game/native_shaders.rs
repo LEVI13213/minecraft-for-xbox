@@ -110,12 +110,44 @@ impl Game<'_> {
         let Some(renderer) = &mut self.renderer else {
             return;
         };
-        let result = Pack::read(path).map_err(|e| vec![e]).and_then(|pack| {
+        log::info!(
+            "shader pack: loading {} (stamp {:?})",
+            path.display(),
+            stamp
+        );
+        let result = Pack::read(path).map_err(|e| {
+            log::error!("shader pack {}: read failed: {e}", path.display());
+            vec![e]
+        }).and_then(|pack| {
+            let n_stages = pack.manifest.sky.is_some() as usize
+                + pack.manifest.material.is_some() as usize
+                + pack.manifest.vertex.is_some() as usize
+                + pack.manifest.weather.is_some() as usize
+                + pack.manifest.post.len()
+                + pack.manifest.tonemap.is_some() as usize
+                + pack.manifest.entity.is_some() as usize;
+            log::info!(
+                "shader pack {}: manifest ok, id={} api={:?} stages={} textures={} options={}",
+                path.display(),
+                pack.manifest.id,
+                pack.manifest.api,
+                n_stages,
+                pack.manifest.textures.len(),
+                pack.manifest.options.len()
+            );
             if let Some(why) = not_drawn(&pack.manifest, linear_frame_switch()) {
                 return Err(vec![why]);
             }
-            let report = check(&pack)
-                .map_err(|p| p.iter().map(ToString::to_string).collect::<Vec<String>>())?;
+            let report = check(&pack).map_err(|p| {
+                let msgs: Vec<String> = p.iter().map(ToString::to_string).collect();
+                log::error!("shader pack {}: check failed: {}", path.display(), msgs.join("; "));
+                msgs
+            })?;
+            log::info!(
+                "shader pack {}: check passed, {} stages in report",
+                path.display(),
+                report.stages.len()
+            );
             // The player's values (the pack's Shader Options page), else the defaults.
             let options = &pack.manifest.options;
             let values_pack =

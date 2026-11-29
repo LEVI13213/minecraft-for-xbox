@@ -1,0 +1,23 @@
+# Xbox Series S optimal options
+renderDistance=8
+simulationDistance=6
+clouds=false
+particles=2
+entityShadows=false
+biomeBlend=0
+mipmapLevels=0
+entityDistanceScaling=0.5
+cutoutLeaves=false
+weatherRadius=3
+vsync=false
+maxFramerate=120
+fov=70
+guiScale=1.0
+brightness=0.5
+gamma=1.0
+renderClouds=false
+renderSky=true
+showBlockOutline=true
+autoJump=true
+sneakToggle=false
+chatVisibility=true
