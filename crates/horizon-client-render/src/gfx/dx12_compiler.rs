@@ -41,6 +41,17 @@ pub(super) fn forced() -> bool {
 /// one loaded. On UWP, also checks the current working directory (LocalState)
 /// where the DLLs are copied at startup.
 pub(super) fn bundled_dll() -> Option<PathBuf> {
+    // On UWP, prefer current working directory (LocalState) where we copy DLLs at startup.
+    // The package install folder's DXC fails to create a surface on UWP.
+    #[cfg(target_vendor = "uwp")]
+    {
+        if let Ok(cwd) = std::env::current_dir() {
+            let dll = cwd.join(DLL);
+            if dll.is_file() {
+                return Some(dll);
+            }
+        }
+    }
     // First try beside the executable (normal case: Windows zip, or MSIX install folder)
     if let Some(exe) = std::env::current_exe().ok() {
         let dll = exe.parent()?.join(DLL);
@@ -48,7 +59,8 @@ pub(super) fn bundled_dll() -> Option<PathBuf> {
             return Some(dll);
         }
     }
-    // Fallback: current working directory (UWP: LocalState where we copy DLLs at startup)
+    // Fallback: current working directory (non-UWP)
+    #[cfg(not(target_vendor = "uwp"))]
     if let Ok(cwd) = std::env::current_dir() {
         let dll = cwd.join(DLL);
         if dll.is_file() {
