@@ -82,14 +82,19 @@ fn load() -> Option<Xgr> {
     // xgameruntime.dll is an OS component (System32), not part of the package, so the packaged
     // load fails with 0x7e; LOAD_LIBRARY_SEARCH_SYSTEM32 is the CI-allowed way to get it.
     let name = utf16("xgameruntime.dll");
+    let full = utf16("C:\\Windows\\System32\\xgameruntime.dll");
     // The GDK runtime may already be mapped into the process: try that first, then the
-    // package, then System32 (CI-allowed for signed OS components).
+    // package, then System32 by bare name (CI-allowed), then by absolute path.
     let mut handle = unsafe { GetModuleHandleW(name.as_ptr()) };
     if handle == 0 {
         handle = unsafe { LoadPackagedLibrary(name.as_ptr(), 0) };
     }
     if handle == 0 {
         handle = unsafe { LoadLibraryExW(name.as_ptr(), 0, LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    }
+    if handle == 0 {
+        const LOAD_WITH_ALTERED_SEARCH_PATH: u32 = 0x0000_0008;
+        handle = unsafe { LoadLibraryExW(full.as_ptr(), 0, LOAD_WITH_ALTERED_SEARCH_PATH) };
     }
     if handle == 0 {
         let err = unsafe { GetLastError() };
