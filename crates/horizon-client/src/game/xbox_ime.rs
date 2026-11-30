@@ -48,6 +48,7 @@ unsafe extern "system" {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn LoadLibraryExW(lpfilename: *const u16, hfile: isize, dwflags: u32) -> isize;
+    fn GetModuleHandleW(lpmodulename: *const u16) -> isize;
 }
 const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
 #[link(name = "kernel32")]
@@ -81,7 +82,12 @@ fn load() -> Option<Xgr> {
     // xgameruntime.dll is an OS component (System32), not part of the package, so the packaged
     // load fails with 0x7e; LOAD_LIBRARY_SEARCH_SYSTEM32 is the CI-allowed way to get it.
     let name = utf16("xgameruntime.dll");
-    let mut handle = unsafe { LoadPackagedLibrary(name.as_ptr(), 0) };
+    // The GDK runtime may already be mapped into the process: try that first, then the
+    // package, then System32 (CI-allowed for signed OS components).
+    let mut handle = unsafe { GetModuleHandleW(name.as_ptr()) };
+    if handle == 0 {
+        handle = unsafe { LoadPackagedLibrary(name.as_ptr(), 0) };
+    }
     if handle == 0 {
         handle = unsafe { LoadLibraryExW(name.as_ptr(), 0, LOAD_LIBRARY_SEARCH_SYSTEM32) };
     }
