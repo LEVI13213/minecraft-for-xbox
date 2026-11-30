@@ -12059,12 +12059,14 @@ impl Renderer {
         {
             read();
         }
-        let failed = checks.and_then(GpuChecks::pop);
+        let had_error = checks.and_then(GpuChecks::pop).is_some();
+        if had_error {
+            log::warn!("Horizon renderer: GPU validation error during frame");
+        }
         if let Some((request, buffer)) = readback {
-            // Out of memory on the way: the PNG would be black; taken again at half the size.
-            if let Some(e) = failed {
+            if had_error {
                 log::warn!(
-                    "Horizon renderer: a {}x{} screenshot failed ({e}); trying half the size",
+                    "Horizon renderer: a {}x{} screenshot failed; trying half the size",
                     self.config.width,
                     self.config.height
                 );
