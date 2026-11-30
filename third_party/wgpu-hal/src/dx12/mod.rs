@@ -1027,6 +1027,27 @@ pub struct Device {
     shader_cache: Mutex<ShaderCache>,
     counters: Arc<wgt::HalCounters>,
     limits: wgt::Limits,
+    /// Pipeline-creation pacing: every `PSO_YIELD_EVERY`-th pipeline the creating thread sleeps
+    /// briefly, so a long synchronous pipeline build never starves the GPU watchdog (Xbox TDR /
+    /// DXGI_ERROR_DEVICE_REMOVED during startup).
+    pso_pace: core::sync::atomic::AtomicU32,
+}
+
+impl Device {
+    /// Called after each pipeline was created: paces long pipeline builds so the GPU keeps
+    /// receiving work (Xbox suspends the device otherwise).
+    pub(super) fn pace_pipelines(&self) {
+        const PSO_YIELD_EVERY: u32 = 8;
+        const PSO_YIELD_SLEEP: core::time::Duration = core::time::Duration::from_millis(5);
+        if self
+            .pso_pace
+            .fetch_add(1, core::sync::atomic::Ordering::Relaxed)
+            % PSO_YIELD_EVERY
+            == PSO_YIELD_EVERY - 1
+        {
+            std::thread::sleep(PSO_YIELD_SLEEP);
+        }
+    }
 }
 
 impl Drop for Device {

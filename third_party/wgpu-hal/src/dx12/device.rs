@@ -229,6 +229,7 @@ impl super::Device {
             shader_cache: Default::default(),
             counters: Default::default(),
             limits: limits.clone(),
+            pso_pace: core::sync::atomic::AtomicU32::new(0),
         })
     }
 
@@ -2199,6 +2200,7 @@ impl crate::Device for super::Device {
             raw.set_name(label)?;
         }
 
+        self.pace_pipelines();
         self.counters.render_pipelines.add(1);
 
         Ok(super::RenderPipeline {
@@ -2251,6 +2253,7 @@ impl crate::Device for super::Device {
             raw.set_name(label)?;
         }
 
+        self.pace_pipelines();
         self.counters.compute_pipelines.add(1);
 
         Ok(super::ComputePipeline {

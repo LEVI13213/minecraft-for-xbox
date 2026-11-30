@@ -41,3 +41,4 @@ opaque_split=true
 api=auto
 translucent_batching=true
 shader_pack=
+pickedShaderPack:horizon:vanilla_plus
