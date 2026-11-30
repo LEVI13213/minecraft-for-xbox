@@ -279,6 +279,11 @@ pub extern "C" fn horizon_xbox_main(
         std::env::set_var("RUST_MIN_STACK", (64 * 1024 * 1024).to_string());
         // Ensure horizon-threads worker pool also uses large stacks
         std::env::set_var("HORIZON_WORKER_STACK", (64 * 1024 * 1024).to_string());
+        // A/B switch for the dx12 keepalive thread: a `no-keepalive` file in LocalState
+        // disables it (HORIZON_GPU_KEEPALIVE=0).
+        if home.join("no-keepalive").exists() {
+            std::env::set_var("HORIZON_GPU_KEEPALIVE", "0");
+        }
     }
 
     let _ = std::env::set_current_dir(&home);
