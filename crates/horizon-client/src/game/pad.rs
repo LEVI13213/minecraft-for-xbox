@@ -209,6 +209,9 @@ mod hardware {
             #[cfg(target_vendor = "uwp")]
             {
                 use crate::game::xbox_input;
+                // Resolve the system-keyboard exports once, so the gamelog shows at startup
+                // whether XGameUiShowTextEntryAsync is available (native OSK) or not.
+                crate::game::xbox_ime::probe();
                 for _ in 0..xbox_input::take_connected() {
                     self.connections
                         .push(super::Connection::Connected(xbox_input::style()));

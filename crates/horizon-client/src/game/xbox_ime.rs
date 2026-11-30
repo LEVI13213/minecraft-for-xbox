@@ -112,6 +112,12 @@ fn load() -> Option<Xgr> {
     }
 }
 
+/// Load xgameruntime.dll and log readiness without opening the dialog; called once at startup
+/// so the gamelog shows whether the native system keyboard is available.
+pub(super) fn probe() {
+    let _ = load();
+}
+
 /// Show the system text-entry dialog over the game, pre-filled with `default_text`. Returns
 /// false when the runtime is unavailable (the caller then falls back to Horizon's own OSK).
 pub(super) fn show(default_text: &str, max_len: u32) -> bool {
