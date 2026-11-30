@@ -47,6 +47,11 @@ unsafe extern "system" {
 }
 #[link(name = "kernel32")]
 unsafe extern "system" {
+    fn LoadLibraryExW(lpfilename: *const u16, hfile: isize, dwflags: u32) -> isize;
+}
+const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+#[link(name = "kernel32")]
+unsafe extern "system" {
     fn GetLastError() -> u32;
 }
 
@@ -73,11 +78,16 @@ fn load() -> Option<Xgr> {
         return cached;
     }
     // SAFETY: the name is a valid null-terminated UTF-16 string; the handle is only used here.
+    // xgameruntime.dll is an OS component (System32), not part of the package, so the packaged
+    // load fails with 0x7e; LOAD_LIBRARY_SEARCH_SYSTEM32 is the CI-allowed way to get it.
     let name = utf16("xgameruntime.dll");
-    let handle = unsafe { LoadPackagedLibrary(name.as_ptr(), 0) };
+    let mut handle = unsafe { LoadPackagedLibrary(name.as_ptr(), 0) };
+    if handle == 0 {
+        handle = unsafe { LoadLibraryExW(name.as_ptr(), 0, LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    }
     if handle == 0 {
         let err = unsafe { GetLastError() };
-        log::warn!("xbox_ime: LoadPackagedLibrary(xgameruntime.dll) failed, GetLastError={err:#x}");
+        log::warn!("xbox_ime: loading xgameruntime.dll failed, GetLastError={err:#x}");
         *guard = Some(None);
         return None;
     }
