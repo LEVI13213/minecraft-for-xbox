@@ -203,6 +203,26 @@ impl super::Device {
             )
         };
 
+        let pace_alloc: Direct3D12::ID3D12CommandAllocator = unsafe {
+            raw.CreateCommandAllocator(Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT)
+        }
+        .into_device_result("pace allocator")?;
+        let pace_list: Direct3D12::ID3D12GraphicsCommandList = unsafe {
+            raw.CreateCommandList(
+                0,
+                Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT,
+                &pace_alloc,
+                None,
+            )
+        }
+        .into_device_result("pace list")?;
+        // Closed once so Reset() can be called on it in pace_pipelines().
+        unsafe { pace_list.Close() }.into_device_result("pace list close")?;
+        let pace_fence: Direct3D12::ID3D12Fence = unsafe {
+            raw.CreateFence(0, Direct3D12::D3D12_FENCE_FLAG_NONE)
+        }
+        .into_device_result("pace fence")?;
+
         Ok(super::Device {
             raw: raw.clone(),
             present_queue,
@@ -230,6 +250,10 @@ impl super::Device {
             counters: Default::default(),
             limits: limits.clone(),
             pso_pace: core::sync::atomic::AtomicU32::new(0),
+            pace_alloc,
+            pace_list,
+            pace_fence,
+            pace_fence_value: Mutex::new(0),
         })
     }
 
