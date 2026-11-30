@@ -271,7 +271,14 @@ impl Server {
         let closed = Arc::new(AtomicBool::new(false));
         let mut tcp_port = None;
         if uses_tcp(path) {
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+            // On the Xbox the console's LAN address is how the dev laptop reaches the game;
+            // elsewhere only loopback.
+            let bind_addr = if cfg!(target_vendor = "uwp") {
+                Ipv4Addr::UNSPECIFIED
+            } else {
+                Ipv4Addr::LOCALHOST
+            };
+            let listener = TcpListener::bind((bind_addr, 0))?;
             let token = random_token();
             let port = listener.local_addr()?.port();
             tcp_port = Some(port);

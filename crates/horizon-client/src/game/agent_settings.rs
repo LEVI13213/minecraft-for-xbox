@@ -19,6 +19,12 @@ impl Game<'_> {
     /// At startup: open the socket if the game was started for an agent or Agent Control is on.
     pub(super) fn start_agent_control(&mut self) -> Result<()> {
         self.agent_control_on = self.settings.extras.agent_control;
+        // On the Xbox the dev laptop drives the game over the console's LAN address; the
+        // endpoint file (LocalState\tmp\horizon-control.json) is read via the Device Portal.
+        #[cfg(target_vendor = "uwp")]
+        {
+            self.agent_control_on = true;
+        }
         if self.options.benchmark.is_some() && self.options.control.is_none() {
             return Ok(());
         }
