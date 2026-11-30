@@ -222,6 +222,50 @@ impl super::Device {
             raw.CreateFence(0, Direct3D12::D3D12_FENCE_FLAG_NONE)
         }
         .into_device_result("pace fence")?;
+        let pace_alive = Arc::new(core::sync::atomic::AtomicBool::new(true));
+        // GPU watchdog keepalive: while the CPU is busy (startup pipeline builds, first-frame
+        // meshing) the GPU sees no work and the Xbox watchdog suspends the device
+        // (DXGI_ERROR_DEVICE_REMOVED). Submit an empty command list every 500 ms until drop.
+        {
+            let device = raw.clone();
+            let queue = present_queue.clone();
+            let alloc = pace_alloc.clone();
+            let list = pace_list.clone();
+            let fence = pace_fence.clone();
+            let alive = Arc::clone(&pace_alive);
+            std::thread::Builder::new()
+                .name("dx12-gpu-keepalive".into())
+                .spawn(move || {
+                    let event = match super::Event::create(false, false) {
+                        Ok(e) => e,
+                        Err(_) => return,
+                    };
+                    let mut value = 0u64;
+                    while alive.load(core::sync::atomic::Ordering::Relaxed) {
+                        std::thread::sleep(core::time::Duration::from_millis(500));
+                        if !alive.load(core::sync::atomic::Ordering::Relaxed) {
+                            break;
+                        }
+                        unsafe {
+                            if value > 0 {
+                                let _ = fence.SetEventOnCompletion(value - 1, event.0);
+                                let _ = Threading::WaitForSingleObject(event.0, 2000);
+                            }
+                            let _ = alloc.Reset();
+                            let _ = list.Reset(&alloc, None);
+                            let _ = list.Close();
+                            if let Ok(l) =
+                                list.clone().cast::<Direct3D12::ID3D12CommandList>()
+                            {
+                                queue.ExecuteCommandLists(&[Some(l)]);
+                            }
+                            value += 1;
+                            let _ = queue.Signal(&fence, value);
+                        }
+                    }
+                })
+                .ok();
+        }
 
         Ok(super::Device {
             raw: raw.clone(),
@@ -254,6 +298,7 @@ impl super::Device {
             pace_list,
             pace_fence,
             pace_fence_value: Mutex::new(0),
+            pace_alive,
         })
     }
 

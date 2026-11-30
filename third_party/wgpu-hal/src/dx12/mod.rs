@@ -1035,6 +1035,8 @@ pub struct Device {
     pace_list: Direct3D12::ID3D12GraphicsCommandList,
     pace_fence: Direct3D12::ID3D12Fence,
     pace_fence_value: Mutex<u64>,
+    /// Set false on drop; the keepalive thread stops then.
+    pace_alive: Arc<core::sync::atomic::AtomicBool>,
 }
 
 impl Device {
@@ -1071,6 +1073,8 @@ impl Device {
 
 impl Drop for Device {
     fn drop(&mut self) {
+        self.pace_alive
+            .store(false, core::sync::atomic::Ordering::Relaxed);
         self.rtv_pool.lock().free_handle(self.null_rtv_handle);
         if self
             .shared
