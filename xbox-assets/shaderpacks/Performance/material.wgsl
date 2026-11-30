@@ -11,7 +11,7 @@ fn material(input: MaterialInput) -> Surface {
         let inv_dist = inverseSqrt(max(dot(input.position, input.position), 1e-6));
         let view_dir = -input.position * inv_dist;
         let ndotv = clamp(dot(input.normal, view_dir), 0.0, 1.0);
-        let fresnel = 0.06 + 0.94 * pow(1.0 - ndotv, 4.0);
+        let fresnel = 0.06 + 0.94 * pow(max(1.0 - ndotv, 0.0001), 4.0);
 
         let world_xz = input.position.xz + frame.camera_position.xz;
         let shimmer = sin(world_xz.x * 2.2 + frame.time * 2.4) * cos(world_xz.y * 2.2 - frame.time * 2.0) * 0.06;

@@ -12,7 +12,7 @@ fn sky(input: SkyInput) -> vec4<f32> {
     var col = mix(input.color.rgb, zenith_tint, 0.25);
     col = mix(col, horizon_tint, horizon_factor * 0.45);
 
-    let mie = pow(sun_amount, 12.0) * 0.22 + pow(sun_amount, 96.0) * 0.55;
+    let mie = pow(max(sun_amount, 0.0001), 12.0) * 0.22 + pow(sun_amount, 96.0) * 0.55;
     let sun_glow_color = mix(vec3<f32>(1.0, 0.55, 0.25), vec3<f32>(1.0, 0.96, 0.86), day_factor);
     col += sun_glow_color * mie * (1.0 - frame.rain * 0.85);
 

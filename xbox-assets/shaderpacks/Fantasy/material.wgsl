@@ -66,7 +66,7 @@ fn material(input: MaterialInput) -> Surface {
 
     if (is_water) {
         let ndotv = clamp(dot(n, view_dir), 0.0, 1.0);
-        let fresnel = 0.05 + 0.95 * pow(1.0 - ndotv, 3.8);
+        let fresnel = 0.05 + 0.95 * pow(max(1.0 - ndotv, 0.0001), 3.8);
         let caustic = fn_caustics(world_pos.xz, frame.time) * input.light.y * fn_luma(shadow_rgb) * 0.48;
         let turquoise = vec3<f32>(0.08, 0.56, 0.62) * input.tint.rgb;
         let bed = refr_col * mix(vec3<f32>(0.88, 1.02, 1.04), turquoise * 1.85, 0.52) + vec3<f32>(0.45, 0.92, 0.98) * caustic;
@@ -93,7 +93,7 @@ fn material(input: MaterialInput) -> Surface {
     let submerged = select(0.0, 1.0, (world_pos.y < frame.water_plane) && (frame.water_plane > -60.0) && (sky_light > 0.25));
     let sub_caustic = fn_caustics(world_pos.xz, frame.time) * submerged * sky_light * 0.35 * vec3<f32>(0.35, 0.85, 0.95);
 
-    let torch = vec3<f32>(1.32, 0.74, 0.30) * pow(block_light, 1.55) + input.colored_light * 1.05;
+    let torch = vec3<f32>(1.32, 0.74, 0.30) * pow(max(block_light, 0.0001), 1.55) + input.colored_light * 1.05;
     let emissive = base_albedo * input.emission * 1.75;
 
     var lit = base_albedo * (ambient + direct + torch + sub_caustic) + emissive;

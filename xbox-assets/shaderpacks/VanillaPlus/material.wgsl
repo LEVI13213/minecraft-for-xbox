@@ -60,7 +60,7 @@ fn material(input: MaterialInput) -> Surface {
 
     if (is_water) {
         let ndotv = clamp(dot(n, view_dir), 0.0, 1.0);
-        let fresnel = 0.04 + 0.96 * pow(1.0 - ndotv, 4.5);
+        let fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 0.0001), 4.5);
         let water_tint = vec3<f32>(0.10, 0.34, 0.42) * input.tint.rgb;
         let under_water = refr_col * mix(vec3<f32>(0.85, 0.95, 0.96), water_tint * 2.1, 0.55);
 
@@ -82,7 +82,7 @@ fn material(input: MaterialInput) -> Surface {
     let hemi = mix(0.22, 0.42, n.y * 0.5 + 0.5);
     let ambient = mix(vec3<f32>(0.10, 0.13, 0.20), frame.sky_color * 0.48 + vec3<f32>(0.18), day_factor) * (0.35 + 0.65 * sky_light) * hemi * 2.0;
 
-    let torch_curve = pow(block_light, 1.65);
+    let torch_curve = pow(max(block_light, 0.0001), 1.65);
     let torch_light = vec3<f32>(1.15, 0.72, 0.36) * torch_curve + input.colored_light * 0.85;
 
     let emissive_boost = base_albedo * input.emission * 1.45;
