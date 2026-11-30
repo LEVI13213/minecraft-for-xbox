@@ -222,7 +222,9 @@ impl super::Device {
             raw.CreateFence(0, Direct3D12::D3D12_FENCE_FLAG_NONE)
         }
         .into_device_result("pace fence")?;
-        let pace_alive = Arc::new(core::sync::atomic::AtomicBool::new(true));
+        let keepalive_on = std::env::var_os("HORIZON_GPU_KEEPALIVE")
+            .is_none_or(|v| v != "0");
+        let pace_alive = Arc::new(core::sync::atomic::AtomicBool::new(keepalive_on));
         // GPU watchdog keepalive: while the CPU is busy (startup pipeline builds, first-frame
         // meshing) the GPU sees no work and the Xbox watchdog suspends the device
         // (DXGI_ERROR_DEVICE_REMOVED). Submit an empty command list every 500 ms until drop.
@@ -233,7 +235,10 @@ impl super::Device {
             let list = pace_list.clone();
             let fence = pace_fence.clone();
             let alive = Arc::clone(&pace_alive);
-            std::thread::Builder::new()
+            if !keepalive_on {
+                // Disabled via HORIZON_GPU_KEEPALIVE=0 (A/B test).
+            } else {
+                std::thread::Builder::new()
                 .name("dx12-gpu-keepalive".into())
                 .spawn(move || {
                     let event = match super::Event::create(false, false) {
@@ -265,6 +270,7 @@ impl super::Device {
                     }
                 })
                 .ok();
+            }
         }
 
         Ok(super::Device {
