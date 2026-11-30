@@ -11193,9 +11193,16 @@ impl Game<'_> {
                     self.tick_world_icon();
                     let ticked = Instant::now();
                     let rendered = match self.render() {
-                        // The callback can fire during this frame; rebuild on
-                        // the next redraw rather than exiting on its error.
+                        // The device was removed (Xbox watchdog/driver reset): rebuild
+                        // the renderer on a fresh device instead of exiting on its error.
                         Err(_) if self.renderer.as_ref().is_some_and(Renderer::device_lost) => {
+                            log::warn!("Horizon: graphics device lost - rebuilding the renderer");
+                            if let Some(window) = self.window.clone() {
+                                match self.renderer_for(window, &self.pack, &self.gui) {
+                                    Ok(renderer) => self.adopt_renderer(renderer),
+                                    Err(e) => log::error!("Horizon: renderer rebuild failed: {e}"),
+                                }
+                            }
                             false
                         }
                         result => result?,
