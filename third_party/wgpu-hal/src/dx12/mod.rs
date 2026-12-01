@@ -1043,7 +1043,7 @@ impl Device {
     /// Called after each pipeline was created: paces long pipeline builds so the GPU keeps
     /// receiving work (Xbox suspends the device otherwise).
     pub(super) fn pace_pipelines(&self) {
-        const PSO_PACE_EVERY: u32 = 4;
+        const PSO_PACE_EVERY: u32 = 2;
         if self
             .pso_pace
             .fetch_add(1, core::sync::atomic::Ordering::Relaxed)
