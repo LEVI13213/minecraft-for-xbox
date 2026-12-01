@@ -26,6 +26,7 @@
 #include <winrt/Windows.UI.Core.h>
 #include <winrt/Windows.UI.Input.h>
 #include <winrt/Windows.UI.ViewManagement.h>
+#include <winrt/Windows.UI.Text.Core.h>
 
 #include "horizon_xbox.h"
 #include "App.g.h"
@@ -281,6 +282,87 @@ void poll_pad_forever() {
 
 }  // namespace
 
+// ---------------------------------------------------------------------------------------------
+// IME (system keyboard) using CoreTextEditContext + InputPane.
+// The game thread calls horizon_xbox_show_ime() / horizon_xbox_ime_pending() / horizon_xbox_get_ime_result().
+// These forward to the UI thread via CoreWindow::Dispatcher.
+// ---------------------------------------------------------------------------------------------
+namespace {
+
+std::mutex g_ime_lock;
+winrt::Windows::UI::Text::Core::CoreTextEditContext g_edit_context{nullptr};
+winrt::Windows::UI::ViewManagement::InputPane g_input_pane{nullptr};
+winrt::Windows::UI::Core::CoreDispatcher g_ui_dispatcher{nullptr};
+std::string g_ime_pending_text;
+bool g_ime_has_result = false;
+bool g_ime_active = false;
+
+void ime_ensure_initialized(CoreWindow const& window) {
+    std::lock_guard<std::mutex> guard(g_ime_lock);
+    if (g_edit_context) return;
+    try {
+        g_ui_dispatcher = window.Dispatcher();
+        auto manager = winrt::Windows::UI::Text::Core::CoreTextServicesManager::GetForCurrentView();
+        g_edit_context = manager.CreateEditContext();
+        g_input_pane = winrt::Windows::UI::ViewManagement::InputPane::GetForCurrentView();
+        g_edit_context.InputPaneDisplayPolicy(winrt::Windows::UI::Text::Core::CoreTextInputPaneDisplayPolicy::Manual);
+        // TextUpdating: called when the system keyboard produces text.
+        g_edit_context.TextUpdating([](auto&&, winrt::Windows::UI::Text::Core::CoreTextTextUpdatingEventArgs const& args) {
+            std::string utf8 = winrt::to_string(args.Text());
+            std::lock_guard<std::mutex> guard(g_ime_lock);
+            g_ime_pending_text = utf8;
+            g_ime_has_result = true;
+        });
+        // LayoutRequested: not needed for our use case.
+        shell_log(L"IME: CoreTextEditContext initialized");
+    } catch (winrt::hresult_error const& e) {
+        shell_log_hresult(L"IME init", e);
+    }
+}
+
+bool ime_show_on_ui_thread(bool show, std::string const& initial_text, uint32_t max_len) {
+    std::lock_guard<std::mutex> guard(g_ime_lock);
+    if (!g_edit_context || !g_input_pane || !g_ui_dispatcher) return false;
+    if (show) {
+        if (g_ime_active) return true;
+        g_edit_context.NotifyFocusEnter();
+        g_input_pane.TryShow();
+        g_ime_active = true;
+        g_ime_pending_text.clear();
+        g_ime_has_result = false;
+        shell_log(L"IME: shown");
+        return true;
+    } else {
+        if (!g_ime_active) return false;
+        g_input_pane.TryHide();
+        g_edit_context.NotifyFocusLeave();
+        g_ime_active = false;
+        shell_log(L"IME: hidden");
+        return true;
+    }
+}
+
+bool ime_pending_on_ui_thread() {
+    std::lock_guard<std::mutex> guard(g_ime_lock);
+    return g_ime_has_result;
+}
+
+uint32_t ime_get_result_on_ui_thread(char* out, uint32_t max_len) {
+    std::lock_guard<std::mutex> guard(g_ime_lock);
+    if (!g_ime_has_result || g_ime_pending_text.empty()) return 0;
+    uint32_t len = static_cast<uint32_t>(g_ime_pending_text.size());
+    if (len > max_len - 1) len = max_len - 1;
+    if (out && len > 0) {
+        std::memcpy(out, g_ime_pending_text.data(), len);
+        out[len] = '\0';
+    }
+    g_ime_pending_text.clear();
+    g_ime_has_result = false;
+    return len;
+}
+
+}  // anonymous namespace
+
 namespace winrt::Horizon::implementation {
 
 // ---------------------------------------------------------------------------------------------
@@ -384,6 +466,9 @@ struct AppView : implements<AppView, IFrameworkView> {
             horizon_xbox_push_focus(args.Visible());
         });
         window.Closed([](auto&&, auto&&) { horizon_xbox_push_close(); });
+
+        // Initialize IME (system keyboard) on the UI thread now that we have the CoreWindow.
+        ime_ensure_initialized(window);
 
         window.KeyDown([](auto&&, KeyEventArgs const& args) {
             auto vk = static_cast<uint32_t>(args.VirtualKey());
@@ -513,6 +598,45 @@ namespace winrt::Horizon::factory_implementation {
 // implementation file, after the class it instantiates - so it is included here instead of being
 // compiled on its own (that is what cppwinrt does for XamlMetaDataProvider.g.cpp, too).
 #include "App.g.cpp"
+
+// ---------------------------------------------------------------------------------------------
+// C ABI implementations for IME (called from Rust game thread)
+// ---------------------------------------------------------------------------------------------
+extern "C" {
+
+bool horizon_xbox_show_ime(bool show, const char* initial_text, uint32_t max_len) {
+    auto window = CoreWindow::GetForCurrentThread();
+    if (!window) return false;
+    std::string text = initial_text ? initial_text : "";
+    if (text.size() > max_len) text.resize(max_len);
+    bool shown = false;
+    window.Dispatcher().RunAsync(
+        CoreDispatcherPriority::Normal,
+        [&shown, show, text, max_len]() { shown = ime_show_on_ui_thread(show, text, max_len); }).get();
+    return shown;
+}
+
+bool horizon_xbox_ime_pending(void) {
+    auto window = CoreWindow::GetForCurrentThread();
+    if (!window) return false;
+    bool pending = false;
+    window.Dispatcher().RunAsync(
+        CoreDispatcherPriority::Normal,
+        [&pending]() { pending = ime_pending_on_ui_thread(); }).get();
+    return pending;
+}
+
+uint32_t horizon_xbox_get_ime_result(char* out, uint32_t max_len) {
+    auto window = CoreWindow::GetForCurrentThread();
+    if (!window) return 0;
+    uint32_t len = 0;
+    window.Dispatcher().RunAsync(
+        CoreDispatcherPriority::Normal,
+        [out, max_len, &len]() { len = ime_get_result_on_ui_thread(out, max_len); }).get();
+    return len;
+}
+
+}  // extern "C"
 
 int __stdcall wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     // The multithreaded apartment, before anything touches CoreApplication: ICoreApplication::Run
