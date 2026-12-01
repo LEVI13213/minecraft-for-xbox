@@ -3,7 +3,20 @@
 // It owns what only a UWP process can do: the CoreApplication view, the window events, the
 // suspend/resume deferral, the Windows.Gaming.Input pad polling and its vibration motors. All
 // of it is forwarded through the C ABI in horizon_xbox.h; the game runs on its own thread.
+// ---------------------------------------------------------------------------------------------
+// GDK on-screen-keyboard probe.
+//
+// See NATIVE_IME_RESEARCH.md §4: GDK's XGameUiShowTextEntryAsync (which shows the console OSK) is a
+// WinRT component of xgameruntime.dll, "Windows.Gaming.UI.XGameUiShowTextEntryAsync", and its flat
+// XGameUI.h entry points are gone from current GDK. Activating the component by name does not need
+// xgameruntime.lib, so this asks the OS activation store once whether the class exists for this package.
+// LOG ONLY: it must never be what shows the keyboard, and it changes no return values.
+#define HORIZON_TRY_GDK_OSK 1
+
 #include <windows.h>
+// RoActivateInstance / HStringReference for the HORIZON_TRY_GDK_OSK probe below (GDK OSK section, §4).
+#include <roapi.h>
+
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -297,9 +310,31 @@ std::string g_ime_pending_text;
 bool g_ime_has_result = false;
 bool g_ime_active = false;
 
+// HORIZON_TRY_GDK_OSK. See NATIVE_IME_RESEARCH.md §4 (GDK OSK). Probe only: the log line
+// is not a return value and g_edit_context is untouched. RoActivateInstance, HStringReference and
+// IInspectable are global: the using-directives at the top of this file do not pull in a member of them.
+void gdk_osk_probe_once() {
+#if defined(HORIZON_TRY_GDK_OSK)
+    // .probe: log-only, see NATIVE_IME_RESEARCH.md §4
+    static bool probed = false;
+    if (probed) return;
+    probed = true;
+    ::HStringReference class_id(L"Windows.Gaming.UI.XGameUiShowTextEntryAsync");
+    IInspectable* instance = nullptr;
+    HRESULT hr = ::RoActivateInstance(class_id.Get(), &instance);
+    wchar_t line[160]{};
+    swprintf(line, 160,
+             L"OSK probe: RoActivateInstance Windows.Gaming.UI.XGameUiShowTextEntryAsync -> 0x%08X",
+             static_cast<unsigned>(hr));
+    shell_log(line);
+    if (instance) instance->Release();
+#endif
+}
+
 void ime_ensure_initialized(CoreWindow const& window) {
     std::lock_guard<std::mutex> guard(g_ime_lock);
     if (g_edit_context) return;
+    gdk_osk_probe_once();
     try {
         g_ui_dispatcher = window.Dispatcher();
         auto manager = winrt::Windows::UI::Text::Core::CoreTextServicesManager::GetForCurrentView();
