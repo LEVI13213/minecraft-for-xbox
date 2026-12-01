@@ -8372,11 +8372,23 @@ impl Game<'_> {
             return Err("the graphics device was lost during split-screen play".into());
         }
         let now = Instant::now();
+        #[cfg(not(target_vendor = "uwp"))]
         if self
             .last_device_recovery
             .is_some_and(|last| now.duration_since(last) < Duration::from_secs(60))
         {
             return Err("the graphics device was lost again after recovery".into());
+        }
+        // Xbox: the watchdog can suspend the device again seconds after a recovery
+        // (repeated TDRs, e.g. when a shader pack is rebuilt in-game). Never crash the
+        // title for that: back off briefly and let a later frame retry instead.
+        #[cfg(target_vendor = "uwp")]
+        if self
+            .last_device_recovery
+            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(5))
+        {
+            std::thread::sleep(Duration::from_secs(1));
+            return Ok(());
         }
         self.last_device_recovery = Some(now);
         let window = self
@@ -8400,6 +8412,46 @@ impl Game<'_> {
         let (screenshot, screenshot_result) = (old.screenshot.take(), old.screenshot_result.take());
         let display = old.display_reading();
         drop(old);
+        // Xbox: a rebuild can hit the still-suspended device and fail; retry with
+        // backoff (~2 min total) instead of propagating the error and crashing.
+        #[cfg(target_vendor = "uwp")]
+        let mut renderer = {
+            let mut attempt = 0u32;
+            loop {
+                let result = build_renderer(
+                    window.clone(),
+                    self.options.offscreen,
+                    &self.pack,
+                    &self.gui,
+                    None,
+                    None,
+                    self.settings.horizon.api,
+                    self.settings.horizon.translucent_batching,
+                    self.settings.vsync,
+                    &self.settings.horizon,
+                    shader_packs::picked_pack_shape(&self.settings),
+                    display,
+                    (
+                        self.settings.file.int("textureFiltering"),
+                        self.settings.file.int("maxAnisotropyBit"),
+                    ),
+                );
+                match result {
+                    Ok(r) => break r,
+                    Err(e) => {
+                        attempt += 1;
+                        if attempt >= 60 {
+                            return Err(e);
+                        }
+                        log::warn!(
+                            "Horizon: renderer rebuild attempt {attempt} failed ({e}); retrying"
+                        );
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
+                }
+            }
+        };
+        #[cfg(not(target_vendor = "uwp"))]
         let mut renderer = build_renderer(
             window,
             self.options.offscreen,
