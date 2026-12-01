@@ -44,6 +44,16 @@ void horizon_xbox_push_pointer_wheel(float delta_x, float delta_y);
 void horizon_xbox_update_gamepad(HorizonXboxGamepadReading reading);
 void horizon_xbox_register_rumble_cb(HorizonXboxRumbleCallback cb);
 // Runs the whole game; returns when it ends. Both paths are UTF-8, the second may be empty.
+// IME (system keyboard) using CoreTextEditContext + InputPane.
+// Called from the game thread; implementation runs on the UI thread via Dispatcher.
+// Returns true when the system keyboard was actually shown (false when the IME is
+// unavailable - the caller then falls back to its own on-screen keyboard).
+bool horizon_xbox_show_ime(bool show, const char* initial_text, uint32_t max_len);
+// Returns true if a completed text entry is available; caller must then call horizon_xbox_get_ime_result.
+bool horizon_xbox_ime_pending(void);
+// Copies the completed text into `out` (must have capacity `max_len`), returns the length written.
+uint32_t horizon_xbox_get_ime_result(char* out, uint32_t max_len);
+
 void horizon_xbox_main(const char* home_utf8, const char* bundled_resources_utf8);
 
 #ifdef __cplusplus
