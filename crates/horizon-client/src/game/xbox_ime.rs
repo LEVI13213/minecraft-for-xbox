@@ -8,7 +8,7 @@ use std::sync::Mutex;
 
 #[link(name = "horizon_xbox")]
 unsafe extern "C" {
-    fn horizon_xbox_show_ime(show: bool, initial_text: *const i8, max_len: u32);
+    fn horizon_xbox_show_ime(show: bool, initial_text: *const i8, max_len: u32) -> bool;
     fn horizon_xbox_ime_pending() -> bool;
     fn horizon_xbox_get_ime_result(out: *mut i8, max_len: u32) -> u32;
 }
@@ -26,8 +26,10 @@ pub(super) fn probe() {
     log::info!("xbox_ime: using CoreTextEditContext via C++ shell");
 }
 
-/// Show the system text-entry dialog over the game, pre-filled with `default_text`.
-/// Returns false if the IME is not available.
+/// Show the system text-entry dialog over the game. The system dialog cannot be
+/// pre-filled, but `take()` still reports `default_text` as the "opened with" text so
+/// the caller replaces the field's old content with the dialog's result.
+/// Returns false if the IME is not available (caller falls back to its own OSK).
 pub(super) fn show(default_text: &str, max_len: u32) -> bool {
     let clean: String = default_text.chars().filter(|&c| c != '\0').collect();
     let default_c = match CString::new(clean) {
@@ -35,11 +37,15 @@ pub(super) fn show(default_text: &str, max_len: u32) -> bool {
         Err(_) => CString::new("").unwrap(),
     };
     *lock(&PENDING_DEFAULT) = Some(default_text.to_string());
-    unsafe {
-        horizon_xbox_show_ime(true, default_c.as_ptr(), max_len);
+    let shown = unsafe {
+        horizon_xbox_show_ime(true, default_c.as_ptr(), max_len)
+    };
+    if shown {
+        log::info!("xbox_ime: system keyboard shown");
+    } else {
+        log::warn!("xbox_ime: system keyboard unavailable, caller should fall back to its OSK");
     }
-    log::info!("xbox_ime: system keyboard shown");
-    true
+    shown
 }
 
 /// The finished dialogs since the last call: (opened-with text, closed-with text).
