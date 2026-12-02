@@ -56,3 +56,9 @@
 /mods/hello-android/Cargo.lock
 out/
 .github/workflows/build.yml.bak
+
+# Built packages and build artifacts (never commit: hundreds of MB each, keeps pushes slow).
+/*.msix
+/*.msixupload
+/*.zip
+/*.zip.part
