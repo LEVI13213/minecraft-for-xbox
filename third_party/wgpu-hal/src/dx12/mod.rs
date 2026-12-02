@@ -1027,12 +1027,10 @@ pub struct Device {
     shader_cache: Mutex<ShaderCache>,
     counters: Arc<wgt::HalCounters>,
     limits: wgt::Limits,
-    /// Pipeline-creation pacing: every few pipelines the creating thread submits an empty
-    /// command list to the present queue, so a long synchronous pipeline build never starves
-    /// the GPU watchdog (Xbox TDR / DXGI_ERROR_DEVICE_REMOVED during startup).
-    pso_pace: core::sync::atomic::AtomicU32,
-    pace_alloc: Direct3D12::ID3D12CommandAllocator,
-    pace_list: Direct3D12::ID3D12GraphicsCommandList,
+    /// The last keepalive submission, so pipeline creation can wait for it before the queue is
+    /// used again: the Xbox reads a command list that is Reset or destroyed while it is still
+    /// in the queue as a device failure (DXGI_ERROR_DEVICE_REMOVED, 0x887A0005 at startup).
+    pace_pending: Arc<core::sync::atomic::AtomicU32>,
     pace_fence: Direct3D12::ID3D12Fence,
     pace_fence_value: Mutex<u64>,
     /// Set false on drop; the keepalive thread stops then.
@@ -1043,31 +1041,33 @@ impl Device {
     /// Called after each pipeline was created: paces long pipeline builds so the GPU keeps
     /// receiving work (Xbox suspends the device otherwise).
     pub(super) fn pace_pipelines(&self) {
-        const PSO_PACE_EVERY: u32 = 2;
-        if self
-            .pso_pace
-            .fetch_add(1, core::sync::atomic::Ordering::Relaxed)
-            % PSO_PACE_EVERY
-            != PSO_PACE_EVERY - 1
-        {
+        // Do not submit anything here. The DX12 backend creates pipeline states synchronously
+        // (D3D12 reports them ready before it returns), so the GPU is never idle long enough for
+        // the Xbox watchdog as long as the queue is kept busy *between* creations. After the
+        // keepalive thread (see `Device::new`) submitted work, wait for it to finish: the
+        // command allocator cannot be Reset before, and a list that is Reset while the queue
+        // still reads it removes the device.
+        let value = self
+            .pace_pending
+            .load(core::sync::atomic::Ordering::Acquire) as u64;
+        if value == 0 {
             return;
         }
-        // Submit an empty command list so the GPU makes progress while this thread is busy
-        // compiling pipeline states; without it the Xbox watchdog suspends the device.
-        unsafe {
-            let _ = self.pace_alloc.Reset();
-            let _ = self
-                .pace_list
-                .Reset(&self.pace_alloc, None);
-            let _ = self.pace_list.Close();
-            if let Ok(list) = self.pace_list.clone().cast::<Direct3D12::ID3D12CommandList>() {
-                let lists = [Some(list)];
-                self.present_queue.ExecuteCommandLists(&lists);
-            }
-            let mut value = self.pace_fence_value.lock();
-            *value += 1;
-            let _ = self.present_queue.Signal(&self.pace_fence, *value);
+        let mut seen = self.pace_fence_value.lock();
+        if *seen >= value {
+            return;
         }
+        // The fence is signalled for every keepalive submission; block until the GPU caught up.
+        // A missing event (cannot happen on a healthy device) costs one short sleep, not a hang.
+        if let Ok(event) = Event::create(false, false) {
+            unsafe {
+                if self.pace_fence.GetCompletedValue() < value {
+                    let _ = self.pace_fence.SetEventOnCompletion(value, event.0);
+                    let _ = Threading::WaitForSingleObject(event.0, 2000);
+                }
+            }
+        }
+        *seen = value;
     }
 }
 
@@ -1075,6 +1075,18 @@ impl Drop for Device {
     fn drop(&mut self) {
         self.pace_alive
             .store(false, core::sync::atomic::Ordering::Relaxed);
+        // The keepalive list may still be in the queue: destroying it then removes the device.
+        let value = self
+            .pace_pending
+            .load(core::sync::atomic::Ordering::Acquire) as u64;
+        if value > 0 && unsafe { self.pace_fence.GetCompletedValue() } < value {
+            if let Ok(event) = Event::create(false, false) {
+                unsafe {
+                    let _ = self.pace_fence.SetEventOnCompletion(value, event.0);
+                    let _ = Threading::WaitForSingleObject(event.0, 2000);
+                }
+            }
+        }
         self.rtv_pool.lock().free_handle(self.null_rtv_handle);
         if self
             .shared

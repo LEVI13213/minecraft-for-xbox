@@ -225,6 +225,7 @@ impl super::Device {
         let keepalive_on = std::env::var_os("HORIZON_GPU_KEEPALIVE")
             .is_none_or(|v| v != "0");
         let pace_alive = Arc::new(core::sync::atomic::AtomicBool::new(keepalive_on));
+        let pace_pending = Arc::new(core::sync::atomic::AtomicU32::new(0));
         // GPU watchdog keepalive: while the CPU is busy (startup pipeline builds, first-frame
         // meshing) the GPU sees no work and the Xbox watchdog suspends the device
         // (DXGI_ERROR_DEVICE_REMOVED). Submit an empty command list every 500 ms until drop.
@@ -235,6 +236,7 @@ impl super::Device {
             let list = pace_list.clone();
             let fence = pace_fence.clone();
             let alive = Arc::clone(&pace_alive);
+            let pending = Arc::clone(&pace_pending);
             if !keepalive_on {
                 // Disabled via HORIZON_GPU_KEEPALIVE=0 (A/B test).
             } else {
@@ -246,6 +248,7 @@ impl super::Device {
                         Err(_) => return,
                     };
                     let mut value = 0u64;
+                    let mut published = 0u32;
                     while alive.load(core::sync::atomic::Ordering::Relaxed) {
                         std::thread::sleep(core::time::Duration::from_millis(500));
                         if !alive.load(core::sync::atomic::Ordering::Relaxed) {
@@ -266,6 +269,9 @@ impl super::Device {
                             }
                             value += 1;
                             let _ = queue.Signal(&fence, value);
+                            // Published so pipeline creation can wait for it (pace_pipelines).
+                            published = published.wrapping_add(1);
+                            pending.store(published, core::sync::atomic::Ordering::Release);
                         }
                     }
                 })
@@ -299,9 +305,7 @@ impl super::Device {
             shader_cache: Default::default(),
             counters: Default::default(),
             limits: limits.clone(),
-            pso_pace: core::sync::atomic::AtomicU32::new(0),
-            pace_alloc,
-            pace_list,
+            pace_pending,
             pace_fence,
             pace_fence_value: Mutex::new(0),
             pace_alive,
