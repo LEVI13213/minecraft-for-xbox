@@ -2344,6 +2344,8 @@ struct Game<'a> {
     renderer: Option<Renderer>,
     /// Avoid an endless rebuild loop if the new device is lost as well.
     last_device_recovery: Option<Instant>,
+    /// Xbox: a rebuild was cut short by the backoff and must be retried on a later frame.
+    pending_device_recovery: bool,
     /// CPU geometry storage retained across frames, including empty/title frames.
     entity_vertices: Vec<Vertex>,
     /// Falling models by state and selected-model address list; cleared on pack/atlas replacement.
@@ -8363,7 +8365,20 @@ impl Game<'_> {
     }
     /// Rebuild GPU-owned state after the backend reports device loss.
     fn recover_device(&mut self) -> Result<()> {
-        if !self.renderer.as_ref().is_some_and(Renderer::device_lost) {
+        let device_lost = self.renderer.as_ref().is_some_and(Renderer::device_lost);
+        // Xbox: once a rebuild failed on a still-suspended device, keep trying on later
+        // frames. Returning Ok() there would leave the frame on a lost device, and the
+        // next `Surface::configure` then fails as "Invalid surface" (a crash).
+        #[cfg(target_vendor = "uwp")]
+        if !device_lost {
+            if self.renderer.is_none() {
+                return Ok(());
+            }
+            if !self.pending_device_recovery {
+                return Ok(());
+            }
+        }
+        if !device_lost {
             return Ok(());
         }
         // Split-screen compositors and guests share the device; rebuilding one
@@ -8387,6 +8402,7 @@ impl Game<'_> {
             .last_device_recovery
             .is_some_and(|last| now.duration_since(last) < Duration::from_secs(5))
         {
+            self.pending_device_recovery = true;
             std::thread::sleep(Duration::from_secs(1));
             return Ok(());
         }
@@ -8440,7 +8456,13 @@ impl Game<'_> {
                     Ok(r) => break r,
                     Err(e) => {
                         attempt += 1;
-                        if attempt >= 60 {
+                        // A lost device can be suspended for minutes: keep the game in the
+                        // rebuild loop (it shows the lost-device notice) instead of crashing.
+                        let lost = e.to_string().to_lowercase().contains("device");
+                        if attempt >= 60 && !lost {
+                            return Err(e);
+                        }
+                        if attempt >= 6000 {
                             return Err(e);
                         }
                         log::warn!(
@@ -8472,6 +8494,8 @@ impl Game<'_> {
         )?;
         (renderer.screenshot, renderer.screenshot_result) = (screenshot, screenshot_result);
         self.adopt_renderer(renderer);
+        self.pending_device_recovery = false;
+        self.last_device_recovery = Some(Instant::now());
         log::info!("Horizon: graphics device recovered; rebuilding world meshes");
         Ok(())
     }
@@ -11611,6 +11635,7 @@ impl<'a> Game<'a> {
             window: None,
             renderer: None,
             last_device_recovery: None,
+            pending_device_recovery: false,
             entity_vertices: Vec::new(),
             falling_vertices: Default::default(),
             dynamic_lights: Vec::new(),
