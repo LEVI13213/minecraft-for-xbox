@@ -16,6 +16,7 @@
 #include <windows.h>
 // RoActivateInstance / HStringReference for the HORIZON_TRY_GDK_OSK probe below (GDK OSK section, §4).
 #include <roapi.h>
+#include <hstring.h> // WindowsCreateString / WindowsDeleteString
 
 #include <atomic>
 #include <chrono>
