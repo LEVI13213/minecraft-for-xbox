@@ -319,15 +319,23 @@ void gdk_osk_probe_once() {
     static bool probed = false;
     if (probed) return;
     probed = true;
-    ::HStringReference class_id(L"Windows.Gaming.UI.XGameUiShowTextEntryAsync");
-    IInspectable* instance = nullptr;
-    HRESULT hr = ::RoActivateInstance(class_id.Get(), &instance);
+    // RID is the class name, as an HSTRING: the activation store wants the instance.
+    HSTRING class_name = nullptr;
+    HRESULT hr = ::WindowsCreateString(
+        L"Windows.Gaming.UI.XGameUiShowTextEntryAsync",
+        static_cast<UINT32>(43), &class_name);
+    if (SUCCEEDED(hr)) {
+        ::IActivationFactory* instance = nullptr;
+        hr = ::RoGetActivationFactory(class_name, ::IID_IActivationFactory,
+                                      reinterpret_cast<void**>(&instance));
+        if (instance) instance->Release();
+        ::WindowsDeleteString(class_name);
+    }
     wchar_t line[160]{};
     swprintf(line, 160,
-             L"OSK probe: RoActivateInstance Windows.Gaming.UI.XGameUiShowTextEntryAsync -> 0x%08X",
+             L"OSK probe: RoGetActivationFactory Windows.Gaming.UI.XGameUiShowTextEntryAsync -> 0x%08X",
              static_cast<unsigned>(hr));
     shell_log(line);
-    if (instance) instance->Release();
 #endif
 }
 
