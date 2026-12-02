@@ -25,3 +25,49 @@ file = "material.wgsl"
 
 [[post]]
 file = "post.wgsl"
+
+[[materials]]
+id = 10
+translucent = true
+sprites = ["block/*_leaves"]
+
+[[materials]]
+id = 11
+sprites = [
+    "block/*_grass",
+    "block/*_fern",
+    "block/*_flower",
+    "block/dandelion",
+    "block/poppy",
+    "block/blue_orchid",
+    "block/allium",
+    "block/azure_bluet",
+    "block/*_tulip",
+    "block/oxeye_daisy",
+    "block/cornflower",
+    "block/lily_of_the_valley",
+    "block/wither_rose",
+    "block/torchflower",
+    "block/short_grass",
+    "block/tall_grass",
+    "block/*_sapling",
+    "block/*_bush",
+    "block/*_vines",
+    "block/*_wheat",
+    "block/*_carrots",
+    "block/*_potatoes",
+    "block/*_beetroots",
+    "block/*_kelp",
+]
+
+[[lights]]
+color = [0.28, 0.72, 1.0]
+blocks = ["soul_torch", "soul_wall_torch", "soul_lantern", "soul_campfire"]
+
+[[lights]]
+color = [1.0, 0.64, 0.28]
+blocks = ["torch", "wall_torch", "lantern", "campfire", "jack_o_lantern", "glowstone", "shroomlight", "lava"]
+
+[[lights]]
+color = [0.78, 0.94, 1.0]
+blocks = ["sea_lantern", "beacon", "end_rod"]

@@ -1,28 +1,46 @@
 fn vertex(input: VertexInput) -> vec3<f32> {
-    // The stage returns WHERE the corner is drawn (camera-relative, in blocks): always
-    // `input.position + offset`, never the offset alone (that would collapse all terrain
-    // onto the camera).
-    let world_pos = input.position + frame.camera_position;
+    if (input.material != 10u && input.material != 11u) {
+        return input.position;
+    }
+
     let dist = length(input.position);
     let fade = 1.0 - smoothstep(52.0, 88.0, dist);
     if (fade <= 0.001) {
         return input.position;
     }
 
-    if (input.fluid != 0u) {
-        let swell = sin(world_pos.x * 1.4 + world_pos.z * 0.9 + frame.time * 2.5) * 0.036
-                  + cos(world_pos.z * 1.8 - world_pos.x * 0.7 - frame.time * 2.0) * 0.030;
-        return input.position + vec3<f32>(0.0, swell * fade, 0.0);
+    let world_pos = input.position + frame.camera_position;
+    let block_y = fract(world_pos.y);
+
+    var w = 0.0;
+    var amp = 0.0;
+    if (input.material == 10u) {
+        if ((block_y < 0.02) || (block_y > 0.98)) {
+            return input.position;
+        }
+        w = clamp(block_y, 0.0, 1.0);
+        amp = 0.065;
+    } else {
+        w = clamp(fract(1.0 - input.uv.y), 0.0, 1.0);
+        amp = 0.095;
     }
 
-    let is_foliage = (input.tint.g > input.tint.r * 1.03) && (input.light.y > 0.25);
-    if (is_foliage) {
-        let wind = 1.0 + frame.rain * 1.5;
-        let p = world_pos.x * 0.95 + world_pos.z * 0.85 + world_pos.y * 0.5 + frame.time * 2.8 * wind;
-        let sx = sin(p) * 0.048 * input.light.y * fade * wind;
-        let sz = cos(p * 0.82 + 1.1) * 0.036 * input.light.y * fade * wind;
-        return input.position + vec3<f32>(sx, abs(sx) * 0.15, sz);
+    let weight = w * w;
+    if (weight <= 0.0001) {
+        return input.position;
     }
 
-    return input.position;
+    let wind_dir = fn_safe_normalize2(frame.light_direction.xz);
+    let rain_boost = min(1.0 + frame.rain * 0.38, 1.38);
+    let final_amp = amp * rain_boost * weight * fade;
+
+    let phase1 = dot(world_pos.xz, wind_dir) * 1.35 + world_pos.y * 0.55 + frame.time * 2.05;
+    let phase2 = dot(world_pos.xz, vec2<f32>(-wind_dir.y, wind_dir.x)) * 2.55 - frame.time * 1.55;
+    let wave = sin(phase1) * 0.65 + cos(phase2) * 0.35;
+
+    let horiz = wind_dir * (wave * final_amp);
+    let max_y_off = (1.0 - w) * 0.5;
+    let vert = min(abs(wave) * final_amp * 0.25, max_y_off);
+
+    return input.position + vec3<f32>(horiz.x, vert, horiz.y);
 }
