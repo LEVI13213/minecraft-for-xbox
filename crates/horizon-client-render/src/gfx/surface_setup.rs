@@ -46,10 +46,14 @@ pub(super) fn set_up_surface(
     if caps.usages.contains(wgpu::TextureUsages::COPY_DST) {
         config.usage |= wgpu::TextureUsages::COPY_DST;
     }
+    // The Xbox's DXGI swapchain offers Mailbox but can stall the first Present on it (no
+    // device loss, the loading screen frozen): `HORIZON_NO_MAILBOX` (the `no-mailbox` switch
+    // folder, see xbox_main.rs) keeps Fifo, which blocks on vsync instead.
+    let no_mailbox = std::env::var_os("HORIZON_NO_MAILBOX").is_some_and(|v| v != "0");
     config.present_mode = keep_mode
         .filter(|mode| caps.present_modes.contains(mode))
         .unwrap_or_else(|| {
-            if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            if !no_mailbox && caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
                 wgpu::PresentMode::Mailbox
             } else {
                 wgpu::PresentMode::Fifo

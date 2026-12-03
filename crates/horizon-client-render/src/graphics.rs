@@ -5,6 +5,7 @@
 use std::{fs, path::Path};
 
 pub const FILE: &str = "horizon-graphics.txt";
+pub const PRESENT_MODE_FILE: &str = "presentMode.txt";
 /// Written beside it before a window's HDR output is switched on, naming the graphics driver it
 /// starts on ([`hdr_marker_text`]), and removed once the first HDR frame is presented. Found at
 /// the next start, it means HDR output took the game down there: HDR output is held back on
@@ -1011,6 +1012,17 @@ impl Graphics {
         let mut g: Self = fs::read_to_string(dir.join(FILE))
             .map(|t| Self::parse(&t))
             .unwrap_or_default();
+        // `presentMode` in a file of its own (`presentMode.txt`: fifo, mailbox, immediate),
+        // next to the options: the Xbox Device Portal cannot create the `no-mailbox` switch
+        // folder, and a swapchain whose first Present never returns needs one way in. The
+        // options' own `presentMode` still wins once the player changes it in Options.
+        if let Ok(text) = fs::read_to_string(dir.join(PRESENT_MODE_FILE)) {
+            let mode = PresentMode::parse(text.trim());
+            if mode != PresentMode::Auto && mode != g.present_mode {
+                log::info!("{}: present mode {:?}", PRESENT_MODE_FILE, mode);
+                g.present_mode = mode;
+            }
+        }
         g.blue_map.servers = match fs::read_to_string(dir.join(crate::bluemap::SERVERS_FILE)) {
             Ok(text) => crate::bluemap::Settings::parse_servers(&text),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),

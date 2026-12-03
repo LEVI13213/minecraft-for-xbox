@@ -8155,6 +8155,9 @@ impl Renderer {
         }
         // Waits for the submit thread since the last frame's present (this frame's uploads).
         let queued = self.queue.take_waited();
+        if self.first_frame == FirstFrame::Submit {
+            startup_step(format_args!("acquiring the surface texture"));
+        }
         let acquire = Instant::now();
         let fg_frames = fg
             .then(|| {
@@ -8211,6 +8214,9 @@ impl Renderer {
                 return Ok(false);
             }
         };
+        if self.first_frame == FirstFrame::Submit {
+            startup_step(format_args!("frame texture acquired; drawing"));
+        }
         if surface_frame.is_some() {
             self.acquire_validation_failures = 0;
             self.frame_gen.paused = false;

@@ -284,6 +284,13 @@ pub extern "C" fn horizon_xbox_main(
         if home.join("no-keepalive").exists() {
             std::env::set_var("HORIZON_GPU_KEEPALIVE", "0");
         }
+        // `boot-trace`: every startup step appends its name to LocalState\boot-trace.txt
+        // (flushed before it runs), so a start that stalls names the step it never got past
+        // while the game's log stays buffered (a stuck thread holds the log's lock).
+        if home.join("boot-trace").is_dir() {
+            std::env::set_var("HORIZON_BOOT_TRACE", home.join("boot-trace.txt"));
+            let _ = std::fs::write(home.join("boot-trace.txt"), b"start");
+        }
     }
 
     let _ = std::env::set_current_dir(&home);
