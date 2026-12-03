@@ -8469,6 +8469,7 @@ impl Renderer {
         if self.first_frame == FirstFrame::Submit {
             boot_trace_end(trace_acquire, "acquiring the surface texture");
             startup_step(format_args!("frame texture acquired; drawing"));
+            watchdog::trace("the frame texture was acquired");
         }
         if surface_frame.is_some() {
             self.acquire_validation_failures = 0;
@@ -12376,6 +12377,26 @@ impl Renderer {
                 watchdog::trace("presented the first frame");
                 watchdog::trace_done();
                 clear_gfx_crash_marker();
+                // `HORIZON_FIRST_FRAME_WAIT` (the `first-frame-wait` switch file on Xbox): the
+                // device's first frame has to finish before this returns, and its time is logged
+                // — the console's first Present returned but no frame ever appeared, and this
+                // names whether the GPU was still drawing it.
+                if std::env::var_os("HORIZON_FIRST_FRAME_WAIT").is_some() {
+                    let waited = Instant::now();
+                    match self.device.poll(wgpu::PollType::Wait {
+                        submission_index: None,
+                        timeout: None,
+                    }) {
+                        Ok(_) => log::info!(
+                            "Horizon renderer: the first frame finished on the GPU in {} ms",
+                            waited.elapsed().as_millis()
+                        ),
+                        Err(e) => log::warn!(
+                            "Horizon renderer: the first frame's GPU wait failed: {e} ({})",
+                            if self.device_lost() { "the device was lost" } else { "the device is alive" }
+                        ),
+                    }
+                }
             }
             if self.hdr.is_some()
                 && let Some(marker) = self.hdr_marker.take()

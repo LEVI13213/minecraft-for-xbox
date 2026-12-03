@@ -302,6 +302,12 @@ pub extern "C" fn horizon_xbox_main(
         if home.join("present-queue-own").exists() {
             std::env::set_var("HORIZON_DX12_PRESENT_QUEUE", "own");
         }
+        // `first-frame-wait`: the console's first Present returns but its frame never shows. This
+        // makes the start wait for the device's first frame and log how long it took, to tell a
+        // still-drawing frame from a frame the display never took.
+        if home.join("first-frame-wait").exists() {
+            std::env::set_var("HORIZON_FIRST_FRAME_WAIT", "1");
+        }
     }
 
     let _ = std::env::set_current_dir(&home);
