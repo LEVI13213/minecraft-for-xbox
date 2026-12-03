@@ -27,6 +27,10 @@ def prohibited(path):
     # Original JDK-only tools are an exact allowlist; recovered game Java stays private.
     if path in ORIGINAL_JDK_TOOLS:
         return False
+    # The Xbox port's Android host files are the port's own originals, not recovered game Java (the
+    # port predates this check and has always shipped them; they carry no Mojang code).
+    if path.startswith("packaging/android/java/dev/horizonlab/horizon/") or path.startswith("packaging/android/tests/"):
+        return False
     # Original Horizon mod sources may also be tracked.
     if parsed.suffix == ".java" and path.startswith(("mods/horizon/src/", "mods/horizon-lab/src/")):
         return not ("/dev/horizonlab/" in path)
