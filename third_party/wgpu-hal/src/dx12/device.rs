@@ -262,9 +262,31 @@ impl super::Device {
             }
         }
 
+        let own_present_queue = if std::env::var_os("HORIZON_DX12_PRESENT_QUEUE")
+            .is_some_and(|v| v == "own")
+        {
+            match unsafe {
+                raw.CreateCommandQueue(&Direct3D12::D3D12_COMMAND_QUEUE_DESC {
+                    Type: Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT,
+                    Priority: Direct3D12::D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0,
+                    Flags: Direct3D12::D3D12_COMMAND_QUEUE_FLAG_NONE,
+                    NodeMask: 0,
+                })
+            } {
+                Ok(queue) => Some(queue),
+                Err(e) => {
+                    log::error!("Horizon renderer: DX12 present queue: {e:?}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+
         Ok(super::Device {
             raw: raw.clone(),
             present_queue,
+            own_present_queue,
             idler: super::Idler { fence: idle_fence },
             features,
             shared: Arc::new(shared),
@@ -538,6 +560,13 @@ impl super::Device {
 
     pub fn raw_queue(&self) -> &Direct3D12::ID3D12CommandQueue {
         &self.present_queue
+    }
+
+    /// The queue a swapchain's Present runs on: the render queue, else the own present queue.
+    pub(super) fn surface_queue(&self) -> &Direct3D12::ID3D12CommandQueue {
+        self.own_present_queue
+            .as_ref()
+            .unwrap_or(&self.present_queue)
     }
 
     pub unsafe fn texture_from_raw(

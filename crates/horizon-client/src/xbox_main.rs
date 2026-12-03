@@ -296,6 +296,12 @@ pub extern "C" fn horizon_xbox_main(
             std::env::set_var("HORIZON_BOOT_TRACE", home.join("boot-trace.txt"));
             let _ = std::fs::write(home.join("boot-trace.txt"), b"start");
         }
+        // `present-queue-own`: the swapchain's Present runs on a second direct queue with no
+        // submissions (the render queue keeps the frames), to test the console's first-frame
+        // wait whose Present returned but whose frame never showed.
+        if home.join("present-queue-own").exists() {
+            std::env::set_var("HORIZON_DX12_PRESENT_QUEUE", "own");
+        }
     }
 
     let _ = std::env::set_current_dir(&home);

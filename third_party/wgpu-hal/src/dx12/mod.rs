@@ -1008,6 +1008,9 @@ unsafe impl Sync for DeviceShared {}
 pub struct Device {
     raw: Direct3D12::ID3D12Device,
     present_queue: Direct3D12::ID3D12CommandQueue,
+    /// With `HORIZON_DX12_PRESENT_QUEUE=own`: a second direct queue that carries only the
+    /// swapchain's Present (no submissions), made for the console's loading screen freeze.
+    own_present_queue: Option<Direct3D12::ID3D12CommandQueue>,
     idler: Idler,
     features: wgt::Features,
     shared: Arc<DeviceShared>,
@@ -1856,7 +1859,7 @@ impl crate::Surface for Surface {
                         profiling::scope!("IDXGIFactory2::CreateSwapChainForComposition");
                         unsafe {
                             self.factory.CreateSwapChainForComposition(
-                                &device.present_queue,
+                                device.surface_queue(),
                                 // Present on the render queue: one queue keeps Present and the
                                 // submissions that feed it in order (two queues can wait on each other).
                                 &desc,
@@ -1873,7 +1876,7 @@ impl crate::Surface for Surface {
                                 .as_ref()
                                 .ok_or(crate::SurfaceError::Other("IDXGIFactoryMedia not found"))?
                                 .CreateSwapChainForCompositionSurfaceHandle(
-                                    &device.present_queue,
+                                    device.surface_queue(),
                                 // Present on the render queue: one queue keeps Present and the
                                 // submissions that feed it in order (two queues can wait on each other).
                                     Some(handle),
@@ -1886,7 +1889,7 @@ impl crate::Surface for Surface {
                         profiling::scope!("IDXGIFactory2::CreateSwapChainForHwnd");
                         unsafe {
                             self.factory.CreateSwapChainForHwnd(
-                                &device.present_queue,
+                                device.surface_queue(),
                                 // Present on the render queue: one queue keeps Present and the
                                 // submissions that feed it in order (two queues can wait on each other).
                                 hwnd,
@@ -1900,7 +1903,7 @@ impl crate::Surface for Surface {
                         profiling::scope!("IDXGIFactory2::CreateSwapChainForCoreWindow");
                         unsafe {
                             self.factory.CreateSwapChainForCoreWindow(
-                                &device.present_queue,
+                                device.surface_queue(),
                                 // Present on the render queue: one queue keeps Present and the
                                 // submissions that feed it in order (two queues can wait on each other).
                                 core_window,
