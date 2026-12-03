@@ -65,3 +65,28 @@
 - Fix 0.5.44: `Renderer::recover_lost_device()` (Rebuild aus `Rebuild`-Blueprint: neu geöffnetes Device, neue Pipelines, Shader aus `dx12::disk_cache`) + Loading-Screen ruft es bei `device_lost`, max. alle 5 s. `wgpu-hal dx12` bekommt `removed_reason()` (HRESULT von `GetDeviceRemovedReason`).
 - Tools: Switch-Dateien in LocalState (per Portal-Upload) wirken erst beim nächsten Start; `presentMode.txt=fifo`, `no-keepalive`, `frame-watchdog` (25 s), `boot-trace`, `present-queue-own` sind derzeit alle vorhanden → vor echten Messungen löschen.
 - Portal: `tools/xbox-deploy.sh` funktioniert; 43 MB msix in ~2 Chunks direkt (nicht `/tmp/deploy.sh`, das scannt `workflow_runs` und hängt bei laufenden Builds).
+
+## 2026-12-03 20:15 — Drei belegte Kandidaten für "Start hängt / Crash nach dem ersten Present"
+
+Gerät war seit dem Reboot (17:35, 192.168.2.88) offline; alles Folgende ist am Code belegt,
+nicht am Gerät gemessen:
+
+1. **Boot-Paint-Thread wird zu früh gestoppt** (`game/loading_screen.rs`, `resumed()`): nach
+   `loading_renderer(...)` (baut alle 110 Pipelines) wird der GDI-Repaint-Thread gestoppt,
+   obwohl der erste wgpu-Frame erst danach kommt. Kommt Present nicht sofort durch, malt niemand
+   mehr. Kandidat: erst im `Ok(true)`-Zweig von `Loading::draw` stoppen.
+2. **Pipeline-Bau blockiert den UI-Thread**: `loading_renderer`/`build_renderer` rufen
+   `pollster::block_on(Renderer::new(...))` im Event-Loop-Thread; Log: "pipelines 110 in 5887 ms,
+   of which the driver's pipeline state 3361 ms" → ~6 s keine Fenster-/Compose-Nachrichten.
+3. **Erststart immer HDR10-PQ**: `hdr::output(caps)` wählt die HDR-Ausgabe nur aus den
+   Display-Capabilities, obwohl der Lade-Renderer mit `Graphics::default()` (HDR off) gebaut wird;
+   `hdr:false` ändert das Log nicht (das Log zeigt nur die Swapchain-Fähigkeit).
+
+Schalter für den nächsten Gerätelauf (Dateien in LocalState, vor dem Start hochladen):
+`submit-trace` (submit-trace.txt, jede Stufe sofort geflusht), `first-frame-wait` (GPU-Wartezeit
+nach dem ersten Present), `sdr-title` (setzt HORIZON_HDR_OUTPUT=none → keine HDR-Ausgabe),
+`boot-trace`. Zyklus: `/tmp/xbox_cycle.sh <IP>` — installiert 0.5.51, setzt die Dateien,
+startet 3x kalt und druckt submit-trace.txt + Log-Ende.
+
+Stand: 0.5.51 (`ac00acc`) gebaut, MSIX unter /tmp/dps/x/. Per-Frame-Dateischreiben entfernt
+(0.5.48), checks-Workflow grün (check_public_tree.py erlaubt die Android-Host-Dateien des Ports).
