@@ -76,13 +76,23 @@ impl Queue {
             .name("Render submit".into())
             .spawn(move || {
                 for job in job_rx {
+                    // `HORIZON_SUBMIT_TRACE` (the `submit-trace` switch file on Xbox): a file
+                    // write before and after each call, so a submit thread that dies inside a
+                    // Present names the call it died in (the console's frozen start leaves the
+                    // log at "presenting the first frame" and nothing after it).
+                    let trace = submit_trace_path();
+                    trace_step(trace.as_deref(), "finish");
                     let commands = job.encoder.finish();
+                    trace_step(trace.as_deref(), "submit");
                     let submission = queue.submit([commands]);
+                    trace_step(trace.as_deref(), "submitted");
                     if let Some(after) = job.after {
                         after();
                     }
                     if let Some(surface) = job.surface {
+                        trace_step(trace.as_deref(), "present");
                         queue.present(surface);
+                        trace_step(trace.as_deref(), "presented");
                     }
                     if done_tx.send(submission).is_err() {
                         break;
@@ -239,4 +249,28 @@ mod tests {
             read.unmap();
         }
     }
+}
+
+/// `HORIZON_SUBMIT_TRACE`: where the submit thread writes its steps. Read once.
+fn submit_trace_path() -> Option<std::path::PathBuf> {
+    static PATH: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+    PATH.get_or_init(|| std::env::var_os("HORIZON_SUBMIT_TRACE").map(Into::into))
+        .clone()
+}
+
+/// One step of the submit thread, on disk at once; nothing without `path`.
+fn trace_step(path: Option<&std::path::Path>, step: &str) {
+    use std::io::Write as _;
+    let Some(path) = path else {
+        return;
+    };
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+    else {
+        return;
+    };
+    let _ = writeln!(file, "{step}");
+    let _ = file.flush();
 }

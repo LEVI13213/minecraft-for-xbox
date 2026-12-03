@@ -53,6 +53,24 @@ pub fn trace(step: &str) {
     let _ = file.flush();
 }
 
+/// A renderer step of the start, in `HORIZON_SUBMIT_TRACE`'s file (`submit-trace`); nothing
+/// without it.
+pub fn submit_trace_step(step: &str) {
+    use std::io::Write as _;
+    let Some(path) = std::env::var_os("HORIZON_SUBMIT_TRACE").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let Ok(mut file) = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+    else {
+        return;
+    };
+    let _ = writeln!(file, "render {step}");
+    let _ = file.flush();
+}
+
 /// Ends the process with the frame trace as its sign, when one is on: the start's first frame
 /// can die inside the driver (no panic, no report), and the console keeps the frozen window.
 pub fn exit_with_frames() {

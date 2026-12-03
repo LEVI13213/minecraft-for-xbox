@@ -8229,6 +8229,15 @@ impl Renderer {
     pub fn device_lost(&self) -> bool {
         self.device_lost.load(std::sync::atomic::Ordering::Relaxed)
     }
+    /// The renderer's steps up to its first present, on disk at once while the start runs and
+    /// nothing after it (`HORIZON_SUBMIT_TRACE`, the `submit-trace` switch file on Xbox). The
+    /// first frame's steps run on this thread (in place, not on the submit thread), so a frame
+    /// that dies between the submit and the return from Present says where here.
+    fn step_trace(&self, step: &str) {
+        if self.first_frame != FirstFrame::Drawn && self.surface.is_some() {
+            watchdog::submit_trace_step(step);
+        }
+    }
     /// The frame size of the pending `scaled` screenshot when it is larger than the
     /// window: the window's times the Resolution Scale (when above 100%) and
     /// `screenshot_quality`, cut down to what one texture and one readback buffer hold,
@@ -8470,6 +8479,7 @@ impl Renderer {
             boot_trace_end(trace_acquire, "acquiring the surface texture");
             startup_step(format_args!("frame texture acquired; drawing"));
             watchdog::trace("the frame texture was acquired");
+            self.step_trace("acquired");
         }
         if surface_frame.is_some() {
             self.acquire_validation_failures = 0;
@@ -12297,6 +12307,7 @@ impl Renderer {
         };
         let commands = crate::spans::time("encode", || encoder.finish());
         if first_frame {
+            self.step_trace("encoded");
             startup_step(format_args!("submitting the first frame"));
             watchdog::trace("submitting the first frame");
             self.first_frame = FirstFrame::Drawn;
@@ -12361,6 +12372,7 @@ impl Renderer {
                 self.window.pre_present_notify();
             }
             if first_frame {
+                self.step_trace("submitted");
                 startup_step(format_args!("presenting the first frame"));
                 watchdog::trace("presenting the first frame");
                 // In case this Present never comes back: a second from now the frame trace and

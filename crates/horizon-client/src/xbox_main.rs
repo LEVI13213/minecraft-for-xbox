@@ -308,6 +308,12 @@ pub extern "C" fn horizon_xbox_main(
         if home.join("first-frame-wait").exists() {
             std::env::set_var("HORIZON_FIRST_FRAME_WAIT", "1");
         }
+        // `submit-trace`: the start's steps to its first present, each on disk at once, in
+        // LocalState\submit-trace.txt (the log can lose the last lines a hanging frame wrote).
+        if home.join("submit-trace").exists() {
+            std::env::set_var("HORIZON_SUBMIT_TRACE", home.join("submit-trace.txt"));
+            let _ = std::fs::write(home.join("submit-trace.txt"), b"start\n");
+        }
     }
 
     let _ = std::env::set_current_dir(&home);
