@@ -22,9 +22,23 @@ fn frame_trace() -> Option<&'static std::path::Path> {
         .as_deref()
 }
 
-/// A step of a frame, on disk at once (`frame_trace`); nothing without it.
+/// Set once the start's first frame is through: the trace covers the start, and a frame 60
+/// seconds in has no need of a file write (`trace` returns at once after this).
+static TRACED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The start's first frame is through: the per-frame trace writes stop (the trace file keeps
+/// the start's timeline; nothing after it opens it again).
+pub fn trace_done() {
+    TRACED.store(true, Ordering::Release);
+}
+
+/// A step of a frame, on disk at once (`frame_trace`); nothing without it, and nothing after
+/// the start's first frame ([`trace_done`]).
 pub fn trace(step: &str) {
     use std::io::Write as _;
+    if TRACED.load(Ordering::Acquire) {
+        return;
+    }
     let Some(path) = frame_trace() else {
         return;
     };
@@ -66,7 +80,14 @@ pub fn write_crash_report() {
     super::paint_boot_status();
 }
 
-/// Called by the renderer after every presented frame.
+/// Called by the renderer after every presented frame: the start's and the game's, so the
+/// frame watchdog (`start`) sees the frames the game draws.
+pub fn frame_presented() {
+    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let origin = *ORIGIN.get_or_init(Instant::now);
+    let millis = origin.elapsed().as_millis() as u64;
+    LAST_FRAME.store(millis.saturating_add(1), Ordering::Release);
+}
 
 /// Starts the watchdog when `HORIZON_FRAME_WATCHDOG` names a timeout in seconds (0 or unset:
 /// none). `boot_trace` is the file `startup_step` writes when `HORIZON_BOOT_TRACE` names it.

@@ -12372,8 +12372,11 @@ impl Renderer {
                 }
             }
             self.queue.present(surface_frame);
-            watchdog::trace("presented the first frame");
-            clear_gfx_crash_marker();
+            if first_frame {
+                watchdog::trace("presented the first frame");
+                watchdog::trace_done();
+                clear_gfx_crash_marker();
+            }
             if self.hdr.is_some()
                 && let Some(marker) = self.hdr_marker.take()
             {
@@ -12395,6 +12398,7 @@ impl Renderer {
         }
         boot_trace_end(trace_present, "present the first frame");
 
+        watchdog::frame_presented();
         self.last_wait += present.elapsed();
         // Inside the present's time already.
         self.queue.take_waited();
