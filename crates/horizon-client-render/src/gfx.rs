@@ -12394,7 +12394,7 @@ impl Renderer {
             }
         }
         boot_trace_end(trace_present, "present the first frame");
-        watchdog::frame_presented();
+
         self.last_wait += present.elapsed();
         // Inside the present's time already.
         self.queue.take_waited();

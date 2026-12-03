@@ -316,6 +316,11 @@ pub extern "C" fn horizon_xbox_main(
         home.display(),
         resources.display()
     );
+    log::info!(
+        "Horizon: working directory {} player dir {}",
+        std::env::current_dir().map(|p| p.display().to_string()).unwrap_or_default(),
+        logging::player_dir().display()
+    );
 
     // The shader packs the .msix ships (Horizon's own) become the player's, once: a pack already
     // in LocalState\shaderpacks is left as it is, so their own edits and downloads win. They then

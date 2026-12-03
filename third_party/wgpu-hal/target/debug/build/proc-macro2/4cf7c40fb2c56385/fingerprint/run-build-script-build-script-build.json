@@ -1,0 +1,1 @@
+{"rustc":11012809181589434200,"features":"","declared_features":"","target":0,"profile":0,"path":0,"deps":[[16346726298725429545,"build_script_build",false,7025215434550602143]],"local":[{"RerunIfChanged":{"output":"debug/build/proc-macro2/4cf7c40fb2c56385/run/stdout","paths":["src/probe/proc_macro_span.rs"]}}],"rustflags":[],"config":0,"compile_kind":0}

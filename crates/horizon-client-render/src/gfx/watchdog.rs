@@ -67,13 +67,6 @@ pub fn write_crash_report() {
 }
 
 /// Called by the renderer after every presented frame.
-pub fn frame_presented() {
-    static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-    let origin = *ORIGIN.get_or_init(Instant::now);
-    let millis = origin.elapsed().as_millis() as u64;
-    LAST_FRAME.store(millis.saturating_add(1), Ordering::Release);
-    trace("presented");
-}
 
 /// Starts the watchdog when `HORIZON_FRAME_WATCHDOG` names a timeout in seconds (0 or unset:
 /// none). `boot_trace` is the file `startup_step` writes when `HORIZON_BOOT_TRACE` names it.
