@@ -28,6 +28,7 @@ pub(super) fn run_event_loop(mut game: Game<'_>) -> Result<()> {
         write_report(&game)?;
         return game.error.take().map_or(Ok(()), Err);
     }
+    horizon_client::gfx::start_frame_watchdog();
     let mut split = split::Split::new(game);
     let result = new_event_loop()?.run_app(&mut split);
     game = split.host;

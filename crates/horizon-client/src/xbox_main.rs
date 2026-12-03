@@ -287,6 +287,11 @@ pub extern "C" fn horizon_xbox_main(
         // `boot-trace`: every startup step appends its name to LocalState\boot-trace.txt
         // (flushed before it runs), so a start that stalls names the step it never got past
         // while the game's log stays buffered (a stuck thread holds the log's lock).
+        // `frame-watchdog`: a loading screen whose frame never presents (the console's first
+        // Present can stall) ends the start after this many seconds instead of freezing.
+        if home.join("frame-watchdog").exists() {
+            std::env::set_var("HORIZON_FRAME_WATCHDOG", "25");
+        }
         if home.join("boot-trace").exists() {
             std::env::set_var("HORIZON_BOOT_TRACE", home.join("boot-trace.txt"));
             let _ = std::fs::write(home.join("boot-trace.txt"), b"start");

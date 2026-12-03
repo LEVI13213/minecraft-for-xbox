@@ -68,6 +68,7 @@ mod section_fade;
 mod terrain_model;
 #[cfg(test)]
 pub(crate) mod test_gpu;
+mod watchdog;
 mod weather;
 mod world_text;
 use entity_batch::EntityBatch;
@@ -2074,6 +2075,12 @@ pub struct Adapter {
 static ADAPTER: std::sync::Mutex<Option<Adapter>> = std::sync::Mutex::new(None);
 
 /// The adapter, once the renderer has one.
+/// Starts the loading screen's frame watchdog (`HORIZON_FRAME_WATCHDOG`, seconds): a frame that
+/// never presents ends the process instead of freezing the console on the loading screen.
+pub fn start_frame_watchdog() {
+    let trace = std::env::var_os("HORIZON_BOOT_TRACE").map(std::path::PathBuf::from);
+    watchdog::start(trace);
+}
 pub fn adapter() -> Option<Adapter> {
     ADAPTER.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
@@ -2662,14 +2669,24 @@ const NO_GPU_DRIVER: &str = "No Vulkan or OpenGL graphics driver found: Horizon 
 fn startup_step(step: std::fmt::Arguments) {
     log::info!("Horizon renderer: {step}");
     log::logger().flush();
-    // `boot-trace` (`xbox_main.rs`): the step is on disk before it runs, so a start the console
-    // freezes in names the step it never got past (the log may stop short of it).
-    if let Some(path) = std::env::var_os("HORIZON_BOOT_TRACE") {
+}
+
+/// With `boot-trace` (`xbox_main.rs`): the renderer's start, step by step, with each step's
+/// start and end on disk before and after it runs. A start the console freezes in names the
+/// step that never ended, and a step whose teardown holds the log's lock still ends on disk.
+fn boot_trace_step(step: &str) -> Option<std::fs::File> {
+    let path = std::env::var_os("HORIZON_BOOT_TRACE")?;
+    let mut file = std::fs::OpenOptions::new().append(true).open(&path).ok()?;
+    use std::io::Write;
+    let _ = writeln!(file, "begin {step}");
+    let _ = file.flush();
+    Some(file)
+}
+fn boot_trace_end(mut file: Option<std::fs::File>, step: &str) {
+    if let Some(file) = file.as_mut() {
         use std::io::Write;
-        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&path) {
-            let _ = writeln!(file, "{step}");
-            let _ = file.flush();
-        }
+        let _ = writeln!(file, "end {step}");
+        let _ = file.flush();
     }
 }
 /// How far the first frame on a new device got, for `startup_step`.
@@ -8120,8 +8137,10 @@ impl Renderer {
         let started = Instant::now();
         if self.first_frame == FirstFrame::Acquire {
             // Once: a minimized window acquires nothing for a while.
+            let trace = boot_trace_step("acquiring the first frame");
             startup_step(format_args!("acquiring the first frame"));
             self.first_frame = FirstFrame::Submit;
+            boot_trace_end(trace, "acquiring the first frame");
         }
         if self.surface_unconfigured
             && let Some(surface) = &self.surface
@@ -8164,9 +8183,12 @@ impl Renderer {
         }
         // Waits for the submit thread since the last frame's present (this frame's uploads).
         let queued = self.queue.take_waited();
-        if self.first_frame == FirstFrame::Submit {
+        let trace_acquire = if self.first_frame == FirstFrame::Submit {
             startup_step(format_args!("acquiring the surface texture"));
-        }
+            boot_trace_step("acquiring the surface texture")
+        } else {
+            None
+        };
         let acquire = Instant::now();
         let fg_frames = fg
             .then(|| {
@@ -8224,6 +8246,7 @@ impl Renderer {
             }
         };
         if self.first_frame == FirstFrame::Submit {
+            boot_trace_end(trace_acquire, "acquiring the surface texture");
             startup_step(format_args!("frame texture acquired; drawing"));
         }
         if surface_frame.is_some() {
@@ -12106,6 +12129,7 @@ impl Renderer {
         // The frame's own waits for the submit thread (its queue writes and passes).
         self.last_wait += self.queue.take_waited();
         let present = Instant::now();
+        let trace_present = boot_trace_step("present the first frame");
         if let Some(surface_frame) = surface_frame {
             // On Wayland this ties RedrawRequested to the compositor's frame
             // callbacks, one per refresh. Only VSync (Fifo) waits for the
@@ -12136,6 +12160,8 @@ impl Renderer {
                 self.wait_in_flight();
             }
         }
+        boot_trace_end(trace_present, "present the first frame");
+        watchdog::frame_presented();
         self.last_wait += present.elapsed();
         // Inside the present's time already.
         self.queue.take_waited();
