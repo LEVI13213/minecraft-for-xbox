@@ -341,6 +341,27 @@ impl super::Device {
         signature.ok_or(crate::DeviceError::Unexpected)
     }
 
+    /// The device's removal reason (`ID3D12Device::GetDeviceRemovedReason`): what the GPU
+    /// watchdog suspended it for (a TDR from an overrun draw, a hung command list, a reset), so
+    /// a start that lost its device says why instead of only "Device is lost".
+    pub fn removed_reason(&self) -> String {
+        match unsafe { self.raw.GetDeviceRemovedReason() } {
+            Ok(()) => "no removal reason".to_owned(),
+            Err(e) => {
+                let code = e.code().0;
+                let why = match e.code() {
+                    Dxgi::DXGI_ERROR_DEVICE_HUNG => "the GPU stopped answering (a command list ran too long)",
+                    Dxgi::DXGI_ERROR_DEVICE_RESET => "the GPU was reset",
+                    Dxgi::DXGI_ERROR_DEVICE_REMOVED => "the driver removed the device (a crash or a reset)",
+                    Dxgi::DXGI_ERROR_DRIVER_INTERNAL_ERROR => "a driver error",
+                    Dxgi::DXGI_ERROR_INVALID_CALL => "an invalid call reached the device",
+                    _ => "unknown reason",
+                };
+                format!("{why}, 0x{code:08X}")
+            }
+        }
+    }
+
     // Blocks until the dedicated present queue is finished with all of its work.
     //
     // Once this method completes, the surface is able to be resized or deleted.

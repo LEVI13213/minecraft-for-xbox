@@ -69,6 +69,8 @@ pub(super) struct Loading {
     /// (`ready_for_handoff`).
     pub(super) ui_at: Option<Instant>,
     pub(super) title_drawn: bool,
+    /// When the loading screen's renderer was last rebuilt after a device loss.
+    pub(super) device_rebuilt: Option<Instant>,
     pub(super) menu: startup_menu::StartupMenu,
     pub(super) error: Option<Box<dyn std::error::Error>>,
     /// The one finger acting as the mouse; others are ignored (no double clicks).
@@ -352,6 +354,26 @@ impl Loading {
                     self.menu.perf.title_shown()
                 }
                 Ok(_) => {}
+                // On the console the GPU watchdog can suspend the device while the start is
+                // still building its pipelines: every frame after that fails on the suspended
+                // device, and the window keeps the frozen frame. Build the loading screen's
+                // renderer again on a fresh device, at most every five seconds.
+                Err(e) if renderer.device_lost() => {
+                    let now = Instant::now();
+                    if self
+                        .device_rebuilt
+                        .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(5))
+                    {
+                        self.device_rebuilt = Some(now);
+                        log::warn!(
+                            "Horizon: loading screen frame failed ({e}); the device was lost - rebuilding the renderer"
+                        );
+                        match renderer.recover_lost_device() {
+                            Ok(()) => self.title_drawn = false,
+                            Err(e) => log::error!("Horizon: renderer rebuild failed: {e}"),
+                        }
+                    }
+                }
                 Err(e) => log::warn!("Horizon: loading screen frame failed: {e}"),
             }
         }

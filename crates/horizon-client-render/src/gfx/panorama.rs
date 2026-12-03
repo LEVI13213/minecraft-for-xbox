@@ -26,6 +26,19 @@ pub struct Faces {
     decoded: Mutex<Option<Vec<u8>>>,
 }
 
+/// A copy without the texels decoded while loading: they are one cube's start, and a copy
+/// made later (the rebuild after a device loss) takes them again from the files.
+impl Clone for Faces {
+    fn clone(&self) -> Self {
+        Self {
+            size: self.size,
+            files: self.files.clone(),
+            colour: self.colour,
+            decoded: Mutex::new(None),
+        }
+    }
+}
+
 impl Faces {
     /// The title artwork of `root` (the packs' overlay) over `defaults` (the
     /// game's own resources). `CubeMapTexture` registers each face with the

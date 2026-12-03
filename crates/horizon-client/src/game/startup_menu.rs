@@ -1437,6 +1437,7 @@ mod tests {
             shown: false,
             ui_at: None,
             title_drawn: false,
+            device_rebuilt: None,
             menu: StartupMenu::default(),
             error: None,
         }

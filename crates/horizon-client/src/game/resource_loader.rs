@@ -294,6 +294,7 @@ pub(super) fn run_loading(
         shown: false,
         ui_at: None,
         title_drawn: false,
+        device_rebuilt: None,
         menu,
         error: None,
         touch_finger: None,

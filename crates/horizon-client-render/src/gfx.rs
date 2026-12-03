@@ -1092,6 +1092,9 @@ pub struct Renderer {
     /// Set by the device's lost callback. wgpu reports nothing else when an
     /// operation fails on a lost device (no error scope sees it).
     device_lost: Arc<std::sync::atomic::AtomicBool>,
+    /// What this renderer was made from, for the rebuild after a device loss
+    /// ([`Self::recover_lost_device`]).
+    rebuild: Option<Rebuild>,
     pub config: wgpu::SurfaceConfiguration,
     solid: SolidPipeline,
     /// `solid` split in two passes for the world pass (terrain.wgsl's `opaque_quad`).
@@ -1722,6 +1725,7 @@ fn terrain_group(
 }
 /// CPU texture uploads prepared by the resource worker. Consumed by renderer
 /// construction so the temporary mip chains are released after GPU upload.
+#[derive(Clone)]
 pub struct PreparedTextures {
     sprites: Vec<(Vec<u8>, u32)>,
     /// The sprite layers per array `sprites` is cut by.
@@ -2059,6 +2063,83 @@ struct Opened {
     /// The window surface's configuration, set on `device` during the search, and the
     /// surface's capabilities on `adapter`. None offscreen.
     configured: Option<(wgpu::SurfaceConfiguration, wgpu::SurfaceCapabilities)>,
+}
+/// What `Renderer::new` was given, kept for [`Renderer::recover_lost_device`]: a new device on
+/// the same window builds the same renderer from it after the GPU watchdog took the old one.
+#[derive(Clone)]
+struct Rebuild {
+    window: Arc<Window>,
+    offscreen: bool,
+    prepared: PreparedTextures,
+    layers: u32,
+    sprite_mips: Vec<crate::mipmap::Settings>,
+    animations: Vec<SpriteAnimation>,
+    hud_pixels: Vec<u8>,
+    hud_width: u32,
+    hud_height: u32,
+    glint: Vec<u8>,
+    glint_width: u32,
+    glint_height: u32,
+    glint_armor: Vec<u8>,
+    glint_armor_width: u32,
+    glint_armor_height: u32,
+    forcefield: Vec<u8>,
+    panorama: Arc<panorama::Faces>,
+    api: GraphicsApi,
+    translucent_batching: bool,
+    shader_pack: bool,
+    settings: crate::graphics::Graphics,
+    request: output::FrameRequest,
+}
+/// The `Renderer::new` arguments a [`Rebuild`] copies, taken before `new` shadows them.
+struct RebuildArgs<'a> {
+    offscreen: bool,
+    sprite_mips: &'a [crate::mipmap::Settings],
+    animations: &'a [SpriteAnimation],
+    hud_atlas: (&'a [u8], u32, u32),
+    panorama: Arc<panorama::Faces>,
+}
+impl Rebuild {
+    #[allow(clippy::too_many_arguments)]
+    fn of(
+        window: Arc<Window>,
+        args: RebuildArgs<'_>,
+        prepared: PreparedTextures,
+        layers: u32,
+        glint: (&[u8], u32, u32),
+        glint_armor: (&[u8], u32, u32),
+        forcefield: (&[u8], u32),
+        api: GraphicsApi,
+        translucent_batching: bool,
+        shader_pack: bool,
+        settings: &crate::graphics::Graphics,
+        request: output::FrameRequest,
+    ) -> Self {
+        Self {
+            window,
+            offscreen: args.offscreen,
+            prepared,
+            layers,
+            sprite_mips: args.sprite_mips.to_vec(),
+            animations: args.animations.to_vec(),
+            hud_pixels: args.hud_atlas.0.to_vec(),
+            hud_width: args.hud_atlas.1,
+            hud_height: args.hud_atlas.2,
+            glint: glint.0.to_vec(),
+            glint_width: glint.1,
+            glint_height: glint.2,
+            glint_armor: glint_armor.0.to_vec(),
+            glint_armor_width: glint_armor.1,
+            glint_armor_height: glint_armor.2,
+            forcefield: forcefield.0.to_vec(),
+            panorama: args.panorama,
+            api,
+            translucent_batching,
+            shader_pack,
+            settings: settings.clone(),
+            request,
+        }
+    }
 }
 /// The adapter as the renderer found it ([`adapter`]): for the crash report, and for whoever
 /// describes the machine (telemetry, through an extension of the game).
@@ -2725,6 +2806,15 @@ impl Renderer {
         request: output::FrameRequest,
         display: output::DisplayReading,
     ) -> Result<Self> {
+        // Before the parameters are shadowed below (the prepared textures, the offscreen
+        // target, the panorama object): what `Rebuild` keeps copies of.
+        let rebuild_args = RebuildArgs {
+            offscreen,
+            sprite_mips,
+            animations,
+            hud_atlas,
+            panorama: panorama_faces.clone(),
+        };
         let Opened {
             instance,
             surface,
@@ -3428,6 +3518,7 @@ impl Renderer {
         // material stages read the first array; terrain packs stitch all of them.
         let pbr_maps = prepared
             .pbr
+            .clone()
             .map(|(normals, specular, levels, map_layers, size)| {
                 let layer_bytes = normals.len() / map_layers as usize;
                 (0..map_layers.div_ceil(split))
@@ -3469,6 +3560,7 @@ impl Renderer {
             });
         let sprite_textures: Vec<wgpu::Texture> = prepared
             .sprites
+            .clone()
             .into_iter()
             .enumerate()
             .map(|(array, (mut mips, levels))| {
@@ -4501,7 +4593,7 @@ impl Renderer {
         // WorldBorderRenderer: misc/forcefield.png as a MipmappedTexture
         // (repeat, linear minification with mipmaps, nearest magnification).
         let forcefield_size = forcefield.1;
-        let (forcefield_mips, forcefield_levels) = prepared.forcefield;
+        let (forcefield_mips, forcefield_levels) = prepared.forcefield.clone();
         let forcefield_texture = device.create_texture_with_data(
             &queue,
             &wgpu::TextureDescriptor {
@@ -5034,6 +5126,22 @@ impl Renderer {
             adapter,
             surface: surface.map(Arc::new),
             spare_surface: std::sync::Mutex::new(None),
+            // The renderer as it stands, for a rebuild after a device loss: the texture
+            // arguments come from `rebuild_args`, the ones `new` was given.
+            rebuild: Some(Rebuild::of(
+                window.clone(),
+                rebuild_args,
+                prepared,
+                layers,
+                glint,
+                glint_armor,
+                forcefield,
+                api,
+                translucent_batching,
+                shader_pack,
+                settings,
+                request,
+            )),
             offscreen,
             in_flight: std::collections::VecDeque::new(),
             paced_elsewhere: false,
@@ -5522,6 +5630,82 @@ impl Renderer {
         }
         self.recreate_surface()?;
         self.suspended = self.config.width == 0 || self.config.height == 0;
+        Ok(())
+    }
+    /// A lost device is not coming back: the GPU watchdog suspended it (a TDR) while the
+    /// renderer was still starting, and every frame after that ran on a suspended device — the
+    /// window kept the frozen frame and nothing said why. Opens a device again on the same
+    /// window and builds a renderer on it as `Renderer::new` did, from `Rebuild`'s copy of what
+    /// this one was made from. A lost device's own pipelines went down with it; the new ones
+    /// compile their shaders from the disk cache. Called on the platform's thread, so the
+    /// future need not be `Send`.
+    pub fn recover_lost_device(&mut self) -> Result<()> {
+        let Some(rebuild) = self.rebuild.clone() else {
+            return Err("this renderer has no copy to rebuild from after a device loss".into());
+        };
+        let display = self.display_reading();
+        let present_mode = self.config.present_mode;
+        startup_step(format_args!("the device was lost; rebuilding the renderer"));
+        let mut new = pollster::block_on(async move {
+            let Rebuild {
+                window,
+                offscreen,
+                prepared,
+                layers,
+                sprite_mips,
+                animations,
+                hud_pixels,
+                hud_width,
+                hud_height,
+                glint,
+                glint_width,
+                glint_height,
+                glint_armor,
+                glint_armor_width,
+                glint_armor_height,
+                forcefield,
+                panorama,
+                api,
+                translucent_batching,
+                shader_pack,
+                settings,
+                request,
+            } = rebuild;
+            Self::new(
+                window,
+                offscreen,
+                &[],
+                1,
+                1,
+                layers,
+                &sprite_mips,
+                &animations,
+                (&hud_pixels, hud_width, hud_height),
+                (&glint, glint_width, glint_height),
+                (&glint_armor, glint_armor_width, glint_armor_height),
+                (&forcefield, 1),
+                panorama,
+                Some(prepared),
+                None,
+                api,
+                translucent_batching,
+                shader_pack,
+                &settings,
+                request,
+                display,
+            )
+            .await
+        })?;
+        if new.present_modes.contains(&present_mode) {
+            new.config.present_mode = present_mode;
+        }
+        // This one's copy serves the next loss as well.
+        new.rebuild = self.rebuild.take();
+        log::info!(
+            "Horizon renderer: rebuilt after the device loss ({} pipelines)",
+            new.reuse.len()
+        );
+        *self = new;
         Ok(())
     }
     /// Reattach a window after surface loss or a failed renderer replacement.
