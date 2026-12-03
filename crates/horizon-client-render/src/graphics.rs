@@ -129,7 +129,7 @@ impl Preset {
             Preset::Custom => "Custom",
         }
     }
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         Self::ALL
             .into_iter()
             .find(|p| p.name() == s)
@@ -167,7 +167,7 @@ impl EntityCullingMode {
             Self::Asynchronous => "Asynchronous",
         }
     }
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         match s {
             // Keep graphics files written before the mode selector readable.
             "true" | "synchronous" | "sync" => Self::Synchronous,
@@ -206,7 +206,7 @@ impl ParticleCullingMode {
             Self::Asynchronous => "Asynchronous",
         }
     }
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         match s {
             "synchronous" | "sync" => Self::Synchronous,
             "asynchronous" | "async" => Self::Asynchronous,
@@ -251,7 +251,7 @@ impl PresentMode {
             PresentMode::Immediate => "Immediate",
         }
     }
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         Self::ALL
             .into_iter()
             .find(|p| p.name() == s)
@@ -375,7 +375,7 @@ impl FarDetail {
             FarDetail::Reduced => "Reduced",
         }
     }
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         if s == "reduced" {
             FarDetail::Reduced
         } else {
@@ -406,7 +406,7 @@ impl FrameGeneration {
             FrameGeneration::Fsr31 => "FSR 3.1",
         }
     }
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         Self::ALL
             .into_iter()
             .find(|f| f.name() == s)
@@ -471,7 +471,7 @@ impl LeafCullingMode {
             LeafCullingMode::Solid | LeafCullingMode::SolidAggressive
         )
     }
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         Self::ALL
             .into_iter()
             .find(|mode| mode.name() == s)
@@ -526,7 +526,7 @@ impl Upscaling {
             Upscaling::UltraPerformance => 3.0,
         }
     }
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         Self::ALL
             .into_iter()
             .find(|u| u.name() == s)
@@ -623,7 +623,7 @@ impl ParallelTickMode {
             Self::On => "On",
         }
     }
-    fn parse(s: &str) -> Self {
+    pub fn parse(s: &str) -> Self {
         Self::ALL
             .into_iter()
             .find(|m| m.name() == s)

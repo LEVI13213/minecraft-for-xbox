@@ -6,8 +6,9 @@
 //! until the request, the capabilities or the surface change. Auto keeps HDR on through a
 //! moment's loss of the display's report ([`auto_grace`]).
 use super::{DisplayReading, DisplayWatch, Renderer, hdr, output};
-use crate::graphics::HdrMode;
+use crate::graphics::{self, HdrMode};
 use output::{EffectiveOutput, OutputCapabilities};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// What an output's resources are made for: the encoding presented and the frame.
@@ -101,7 +102,28 @@ pub(super) fn surface_config(
         config.color_space = output.color_space();
         config.usage = wgpu::TextureUsages::RENDER_ATTACHMENT;
     }
+    // `presentMode.txt` (`graphics::Graphics::load`) is the last word on the mode: HDR output
+    // rewrote format and color space above, not the mode, and a swapchain the display stalls
+    // Present on needs Fifo whatever else is on.
+    if let Some(mode) = present_mode_override() {
+        config.present_mode = mode;
+    }
     config
+}
+/// The swapchain mode `presentMode.txt` names, read once: `None` for no file or Auto.
+static PRESENT_MODE_OVERRIDE: OnceLock<Option<wgpu::PresentMode>> = OnceLock::new();
+
+fn present_mode_override() -> Option<wgpu::PresentMode> {
+    *PRESENT_MODE_OVERRIDE.get_or_init(|| {
+        let dir = std::env::current_dir().ok()?;
+        let text = std::fs::read_to_string(dir.join(graphics::PRESENT_MODE_FILE)).ok()?;
+        match graphics::PresentMode::parse(text.trim()) {
+            graphics::PresentMode::Fifo => Some(wgpu::PresentMode::Fifo),
+            graphics::PresentMode::Mailbox => Some(wgpu::PresentMode::Mailbox),
+            graphics::PresentMode::Immediate => Some(wgpu::PresentMode::Immediate),
+            graphics::PresentMode::Auto => None,
+        }
+    })
 }
 
 /// How long Auto keeps HDR on once the display stops reporting it. A fixed window that
