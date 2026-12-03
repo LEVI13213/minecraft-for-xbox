@@ -310,6 +310,13 @@ pub extern "C" fn horizon_xbox_main(
         }
         // `submit-trace`: the start's steps to its first present, each on disk at once, in
         // LocalState\submit-trace.txt (the log can lose the last lines a hanging frame wrote).
+        // `sdr-title`: the loading screen's swapchain offers no HDR output. Its renderer starts
+        // on HDR off, and stranding it there is what the code's comment names ("HDR off until the
+        // settings apply"): `Graphics::default()` is HDR off, while `hdr::output` picks HDR10 PQ
+        // from what the display offers alone. Makes the start's first frames SDR.
+        if home.join("sdr-title").exists() {
+            std::env::set_var("HORIZON_HDR_OUTPUT", "none");
+        }
         if home.join("submit-trace").exists() {
             std::env::set_var("HORIZON_SUBMIT_TRACE", home.join("submit-trace.txt"));
             let _ = std::fs::write(home.join("submit-trace.txt"), b"start\n");
