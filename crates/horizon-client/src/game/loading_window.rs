@@ -318,7 +318,11 @@ pub(super) fn start_game<'a>(
     }
     // After the mods: their templates are among the ids it lists.
     game.preload_registries();
+    // Opened before the window and the first frames draw: on the console a start that stalls in
+    // its first Present still answers `status` on the socket (the portal reads the endpoint file).
+    let control_step = horizon_client::spans::startup::step("control_socket");
     game.start_agent_control()?;
+    drop(control_step);
     if let Some(scenario) = game.options.benchmark.clone() {
         let control = game
             .control

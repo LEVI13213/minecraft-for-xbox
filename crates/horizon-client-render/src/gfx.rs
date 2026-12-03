@@ -2662,6 +2662,15 @@ const NO_GPU_DRIVER: &str = "No Vulkan or OpenGL graphics driver found: Horizon 
 fn startup_step(step: std::fmt::Arguments) {
     log::info!("Horizon renderer: {step}");
     log::logger().flush();
+    // `boot-trace` (`xbox_main.rs`): the step is on disk before it runs, so a start the console
+    // freezes in names the step it never got past (the log may stop short of it).
+    if let Some(path) = std::env::var_os("HORIZON_BOOT_TRACE") {
+        use std::io::Write;
+        if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&path) {
+            let _ = writeln!(file, "{step}");
+            let _ = file.flush();
+        }
+    }
 }
 /// How far the first frame on a new device got, for `startup_step`.
 #[derive(Clone, Copy, PartialEq, Eq)]
