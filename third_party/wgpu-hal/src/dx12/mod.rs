@@ -1857,6 +1857,8 @@ impl crate::Surface for Surface {
                         unsafe {
                             self.factory.CreateSwapChainForComposition(
                                 &device.present_queue,
+                                // Present on the render queue: one queue keeps Present and the
+                                // submissions that feed it in order (two queues can wait on each other).
                                 &desc,
                                 None,
                             )
@@ -1872,6 +1874,8 @@ impl crate::Surface for Surface {
                                 .ok_or(crate::SurfaceError::Other("IDXGIFactoryMedia not found"))?
                                 .CreateSwapChainForCompositionSurfaceHandle(
                                     &device.present_queue,
+                                // Present on the render queue: one queue keeps Present and the
+                                // submissions that feed it in order (two queues can wait on each other).
                                     Some(handle),
                                     &desc,
                                     None,
@@ -1883,6 +1887,8 @@ impl crate::Surface for Surface {
                         unsafe {
                             self.factory.CreateSwapChainForHwnd(
                                 &device.present_queue,
+                                // Present on the render queue: one queue keeps Present and the
+                                // submissions that feed it in order (two queues can wait on each other).
                                 hwnd,
                                 &desc,
                                 None,
@@ -1895,6 +1901,8 @@ impl crate::Surface for Surface {
                         unsafe {
                             self.factory.CreateSwapChainForCoreWindow(
                                 &device.present_queue,
+                                // Present on the render queue: one queue keeps Present and the
+                                // submissions that feed it in order (two queues can wait on each other).
                                 core_window,
                                 &desc,
                                 None,
@@ -2056,12 +2064,14 @@ impl crate::Surface for Surface {
         let mut swapchain = self.swap_chain.write();
         let sc = swapchain.as_mut().unwrap();
 
+        // DontWait names the frame pacing (`Bounded`): the renderer itself holds two frames
+        // in flight, so it does not wait on the swapchain's waitable object.
         match self.options.latency_waitable_object {
-            wgt::Dx12UseFrameLatencyWaitableObject::None
-            | wgt::Dx12UseFrameLatencyWaitableObject::DontWait => {}
             wgt::Dx12UseFrameLatencyWaitableObject::Wait => {
                 unsafe { sc.wait(timeout) }?;
             }
+            wgt::Dx12UseFrameLatencyWaitableObject::None
+            | wgt::Dx12UseFrameLatencyWaitableObject::DontWait => {}
         }
 
         let base_index = unsafe { sc.raw.GetCurrentBackBufferIndex() } as usize;
