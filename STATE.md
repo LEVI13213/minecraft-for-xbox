@@ -56,3 +56,12 @@
 - Build 0.5.34.0 (`46970871991`) läuft mit dem Fix.
 - 0.5.35.0 (beide Fixes, getestet-lokal: `cargo check -p horizon-xbox` UWP ok) heruntergeladen `/tmp/msix35/f.zip` → `/tmp/msix35/ext/`. Download-Falle: der Hotspot-Link schneidet GitHub-Artifact-Downloads ab; Workaround `/tmp/msix35/dl.py START END` (holt pro Aufruf frische SAS, 58-MB-Chunks, danach `cat c_* > f.zip`).
 - Install läuft nur: uninstall → (15 s) → install → ggf. Console neu starten. Nach dem Uninstall wurde der WDP wieder unerreichbar (Ping ja, 11443 zu) → **Console per Power-Taste hart neu starten**, dann erneut install.
+
+## 2026-12-03 14:30 — ECHTE URSACHE des "Freeze nach present" gefunden
+- **Kein Present-Deadlock.** Die boot-trace zeigt `begin present` **und** `end present` (Present kehrte zurück). Der Prozess lief weiter, aber:
+- Direkt nach `submitting the first frame` kam `Map buffer failed: 0x887A0005 (device suspended)` → `the graphics device was lost (Unknown: Device is lost)`. Das Device (D3D12) wurde vom GPU-Watchdog **suspendiert** (TDR) — CPU-only-Phase (Build/erste Frame-Vorbereitung zu lang) oder Carry-over von früheren TDRs.
+- Danach schlugen alle Frames auf dem suspendierten Device fehl (`Horizon: frame failed` ×100/s), alte 0.5.42-derivat **hing im Swapchain/Wait**, die Composite des CoreWindow zeigte weiter das Standbild.
+- 0.5.43 hatte zusätzlich `HORIZON_DX12_PRESENT_QUEUE=own` (`present-queue-own` Switch) — noch nicht isoliert getestet.
+- Fix 0.5.44: `Renderer::recover_lost_device()` (Rebuild aus `Rebuild`-Blueprint: neu geöffnetes Device, neue Pipelines, Shader aus `dx12::disk_cache`) + Loading-Screen ruft es bei `device_lost`, max. alle 5 s. `wgpu-hal dx12` bekommt `removed_reason()` (HRESULT von `GetDeviceRemovedReason`).
+- Tools: Switch-Dateien in LocalState (per Portal-Upload) wirken erst beim nächsten Start; `presentMode.txt=fifo`, `no-keepalive`, `frame-watchdog` (25 s), `boot-trace`, `present-queue-own` sind derzeit alle vorhanden → vor echten Messungen löschen.
+- Portal: `tools/xbox-deploy.sh` funktioniert; 43 MB msix in ~2 Chunks direkt (nicht `/tmp/deploy.sh`, das scannt `workflow_runs` und hängt bei laufenden Builds).
