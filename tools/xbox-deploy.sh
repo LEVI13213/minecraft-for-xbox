@@ -234,6 +234,31 @@ EOF
     echo "list: $(cat "$STATUS")"
   fi
   ;;
+switch)
+  # A switch the Device Portal can flip: it creates and deletes folders in LocalState but cannot
+  # write files, so `switch no-keepalive on` makes LocalState\no-keepalive (off removes it). The
+  # game reads them before its threads start (xbox_main.rs), so flip and relaunch.
+  name=${2:-}
+  want=${3:-on}
+  [ -n "$name" ] || { echo "usage: switch NAME [on|off]" >&2; exit 2; }
+  read -r full _ <<EOF
+$(found)
+EOF
+  [ -n "${full:-}" ] || { echo "$NAME is not installed" >&2; exit 1; }
+  [ "$(csrf)" ] || curl -sk -b "$JAR" -c "$JAR" -o /dev/null "$BASE/api/os/info" || true
+  case $want in
+    on)
+      portal POST /api/filesystem/app/folder -H "Content-Type: application/json" \
+        -d "{\"knownfolderid\":\"LocalAppData\",\"packagefullname\":\"$full\",\"path\":\"\\\\$name\"}" >/dev/null
+      echo "switch $name on: $(cat "$STATUS") $(cat "$BODY")"
+      ;;
+    off)
+      portal DELETE "/api/filesystem/app/folder?$(localstate "$full")&name=$name" >/dev/null
+      echo "switch $name off: $(cat "$STATUS") $(cat "$BODY")"
+      ;;
+    *) echo "want on or off" >&2; exit 2 ;;
+  esac
+  ;;
 *)
   sed -n '2,20p' "$0"
   exit 2

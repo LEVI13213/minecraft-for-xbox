@@ -203,79 +203,62 @@ impl super::Device {
             )
         };
 
-        let pace_alloc: Direct3D12::ID3D12CommandAllocator = unsafe {
-            raw.CreateCommandAllocator(Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT)
-        }
-        .into_device_result("pace allocator")?;
-        let pace_list: Direct3D12::ID3D12GraphicsCommandList = unsafe {
-            raw.CreateCommandList(
-                0,
-                Direct3D12::D3D12_COMMAND_LIST_TYPE_DIRECT,
-                &pace_alloc,
-                None,
-            )
-        }
-        .into_device_result("pace list")?;
-        // Closed once so Reset() can be called on it in pace_pipelines().
-        unsafe { pace_list.Close() }.into_device_result("pace list close")?;
         let pace_fence: Direct3D12::ID3D12Fence = unsafe {
             raw.CreateFence(0, Direct3D12::D3D12_FENCE_FLAG_NONE)
         }
         .into_device_result("pace fence")?;
-        let keepalive_on = std::env::var_os("HORIZON_GPU_KEEPALIVE")
-            .is_none_or(|v| v != "0");
+        let keepalive_on =
+            std::env::var_os("HORIZON_GPU_KEEPALIVE").is_none_or(|v| v != "0");
         let pace_alive = Arc::new(core::sync::atomic::AtomicBool::new(keepalive_on));
         let pace_pending = Arc::new(core::sync::atomic::AtomicU32::new(0));
         // GPU watchdog keepalive: while the CPU is busy (startup pipeline builds, first-frame
         // meshing) the GPU sees no work and the Xbox watchdog suspends the device
-        // (DXGI_ERROR_DEVICE_REMOVED). Submit an empty command list every 500 ms until drop.
+        // (DXGI_ERROR_DEVICE_REMOVED). Signal the keepalive fence on the present queue every
+        // 500 ms until drop: an empty command list executed from a second thread ran
+        // ExecuteCommandLists concurrently with the frames and let the device go (0x887A0005)
+        // right after the first presented frame; a fence Signal never touches the submissions.
         {
-            let device = raw.clone();
             let queue = present_queue.clone();
-            let alloc = pace_alloc.clone();
-            let list = pace_list.clone();
             let fence = pace_fence.clone();
             let alive = Arc::clone(&pace_alive);
             let pending = Arc::clone(&pace_pending);
-            if !keepalive_on {
-                // Disabled via HORIZON_GPU_KEEPALIVE=0 (A/B test).
-            } else {
+            if keepalive_on {
                 std::thread::Builder::new()
-                .name("dx12-gpu-keepalive".into())
-                .spawn(move || {
-                    let event = match super::Event::create(false, false) {
-                        Ok(e) => e,
-                        Err(_) => return,
-                    };
-                    let mut value = 0u64;
-                    let mut published = 0u32;
-                    while alive.load(core::sync::atomic::Ordering::Relaxed) {
-                        std::thread::sleep(core::time::Duration::from_millis(500));
-                        if !alive.load(core::sync::atomic::Ordering::Relaxed) {
-                            break;
-                        }
-                        unsafe {
-                            if value > 0 {
-                                let _ = fence.SetEventOnCompletion(value - 1, event.0);
-                                let _ = Threading::WaitForSingleObject(event.0, 2000);
-                            }
-                            let _ = alloc.Reset();
-                            let _ = list.Reset(&alloc, None);
-                            let _ = list.Close();
-                            if let Ok(l) =
-                                list.clone().cast::<Direct3D12::ID3D12CommandList>()
-                            {
-                                queue.ExecuteCommandLists(&[Some(l)]);
+                    .name("dx12-gpu-keepalive".into())
+                    .spawn(move || {
+                        let event = match super::Event::create(false, false) {
+                            Ok(e) => e,
+                            Err(_) => return,
+                        };
+                        let mut value = 0u64;
+                        while alive.load(core::sync::atomic::Ordering::Relaxed) {
+                            std::thread::sleep(core::time::Duration::from_millis(500));
+                            if !alive.load(core::sync::atomic::Ordering::Relaxed) {
+                                break;
                             }
                             value += 1;
-                            let _ = queue.Signal(&fence, value);
+                            // Queues are agile, a Signal is just a call on it (no submission to
+                            // order with): the GPU engine sees the fence advance. A device that
+                            // died refuses it, and then the thread stops (the drop waits on it).
+                            if unsafe { queue.Signal(&fence, value) }.is_err() {
+                                pending.store(value as u32, core::sync::atomic::Ordering::Release);
+                                break;
+                            }
                             // Published so pipeline creation can wait for it (pace_pipelines).
-                            published = published.wrapping_add(1);
-                            pending.store(published, core::sync::atomic::Ordering::Release);
+                            pending.store(value as u32, core::sync::atomic::Ordering::Release);
+                            if value % 16 == 0 {
+                                // The fence maps in a wait object once: hold it at a value that
+                                // no Signal overtakes, so a device that stops advancing the queue
+                                // never makes this thread park the wait forever.
+                                unsafe {
+                                    let _ = fence.SetEventOnCompletion(value, event.0);
+                                    let _ =
+                                        Threading::WaitForSingleObject(event.0, 2000);
+                                }
+                            }
                         }
-                    }
-                })
-                .ok();
+                    })
+                    .ok();
             }
         }
 

@@ -1043,10 +1043,10 @@ impl Device {
     pub(super) fn pace_pipelines(&self) {
         // Do not submit anything here. The DX12 backend creates pipeline states synchronously
         // (D3D12 reports them ready before it returns), so the GPU is never idle long enough for
-        // the Xbox watchdog as long as the queue is kept busy *between* creations. After the
-        // keepalive thread (see `Device::new`) submitted work, wait for it to finish: the
-        // command allocator cannot be Reset before, and a list that is Reset while the queue
-        // still reads it removes the device.
+        // the Xbox watchdog as long as the queue is kept busy *between* creations: the
+        // keepalive thread (see `Device::new`) signals a fence on the queue every 500 ms. Wait
+        // briefly for the last signal so a long build's creations do not pile up on a queue the
+        // GPU still works through.
         let value = self
             .pace_pending
             .load(core::sync::atomic::Ordering::Acquire) as u64;
@@ -1075,7 +1075,8 @@ impl Drop for Device {
     fn drop(&mut self) {
         self.pace_alive
             .store(false, core::sync::atomic::Ordering::Relaxed);
-        // The keepalive list may still be in the queue: destroying it then removes the device.
+        // Wait for the last keepalive signal, so the thread's own Signal call never lands on a
+        // queue that is being torn down.
         let value = self
             .pace_pending
             .load(core::sync::atomic::Ordering::Acquire) as u64;
