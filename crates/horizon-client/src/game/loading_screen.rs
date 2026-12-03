@@ -148,13 +148,18 @@ impl Loading {
             .map(|(hwnd, fonts)| {
                 let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let repaint_stop = stop.clone();
+                // Where the report of a first frame that died is shown.
+                horizon_client::gfx::set_boot_window(hwnd);
                 std::thread::spawn(move || {
                     while !repaint_stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        // A start whose first frames stopped keeps its report here.
+                        let lines = horizon_client::gfx::boot_status_lines()
+                            .unwrap_or_else(horizon_client::logging::recent_lines);
                         horizon_threads::boot_paint::paint(
                             hwnd,
                             fonts.semibold,
                             fonts.mono,
-                            &horizon_client::logging::recent_lines(),
+                            &lines,
                         );
                         std::thread::sleep(std::time::Duration::from_millis(300));
                     }

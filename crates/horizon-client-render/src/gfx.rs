@@ -2141,6 +2141,43 @@ impl Rebuild {
         }
     }
 }
+/// Where a crash of the start's first frames is left, for the next one to log with the frames
+/// it presents: the GPU driver can take the process down inside a call, with no panic or report.
+pub(crate) fn gfx_crash_marker() -> std::path::PathBuf {
+    crate::logging::game_home().join("gfx-crash.txt")
+}
+/// A first frame that got past Present leaves what the one before wrote behind.
+fn clear_gfx_crash_marker() {
+    if let Some(dir) = std::env::var_os("HORIZON_HOME") {
+        let _ = std::fs::remove_file(std::path::Path::new(&dir).join("gfx-crash.txt"));
+    }
+}
+/// The log's last lines, for the crash report (`watchdog::write_crash_report`).
+pub(crate) fn recent_lines_text() -> Vec<String> {
+    crate::logging::recent_lines()
+}
+static BOOT_HWND: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+/// The window the boot screen is painted on (the loading screen registers it).
+pub fn set_boot_window(hwnd: isize) {
+    let _ = BOOT_HWND.set(hwnd);
+}
+/// The report of a start whose first frames stopped (`HORIZON_FRAME_TRACE`), for the boot
+/// screen to show in place of the live log.
+pub fn boot_status_lines() -> Option<Vec<String>> {
+    let text = std::fs::read_to_string(gfx_crash_marker()).ok()?;
+    Some(text.lines().map(str::to_owned).collect())
+}
+/// Shows [`boot_status_lines`] on the boot screen at once.
+pub(crate) fn paint_boot_status() {
+    #[cfg(target_os = "windows")]
+    if let (Some(&hwnd), Some(fonts), Some(lines)) = (
+        BOOT_HWND.get(),
+        crate::menu_style::get().fonts,
+        boot_status_lines(),
+    ) {
+        horizon_threads::boot_paint::paint(hwnd, fonts.semibold, fonts.mono, &lines);
+    }
+}
 /// The adapter as the renderer found it ([`adapter`]): for the crash report, and for whoever
 /// describes the machine (telemetry, through an extension of the game).
 #[derive(Clone, Debug, Default)]
@@ -12260,6 +12297,7 @@ impl Renderer {
         let commands = crate::spans::time("encode", || encoder.finish());
         if first_frame {
             startup_step(format_args!("submitting the first frame"));
+            watchdog::trace("submitting the first frame");
             self.first_frame = FirstFrame::Drawn;
         }
         let submission = crate::spans::time("submit", || self.queue.submit([commands]));
@@ -12323,8 +12361,19 @@ impl Renderer {
             }
             if first_frame {
                 startup_step(format_args!("presenting the first frame"));
+                watchdog::trace("presenting the first frame");
+                // In case this Present never comes back: a second from now the frame trace and
+                // the log's last lines are on disk, and the boot screen shows them.
+                if std::env::var_os("HORIZON_FRAME_TRACE").is_some() {
+                    std::thread::spawn(|| {
+                        std::thread::sleep(std::time::Duration::from_secs(1));
+                        watchdog::write_crash_report();
+                    });
+                }
             }
             self.queue.present(surface_frame);
+            watchdog::trace("presented the first frame");
+            clear_gfx_crash_marker();
             if self.hdr.is_some()
                 && let Some(marker) = self.hdr_marker.take()
             {

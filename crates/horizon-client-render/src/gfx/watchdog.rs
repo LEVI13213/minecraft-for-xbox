@@ -11,12 +11,68 @@ use std::{
 
 static LAST_FRAME: AtomicU64 = AtomicU64::new(0);
 
+/// `HORIZON_FRAME_TRACE` (the `frame-trace` switch file): a path where the start writes what
+/// its frames did — presented, below — step by step, so a frame that dies inside the driver
+/// names the call it died in without going through the log (`logging::flush` may not reach).
+static FRAME_TRACE: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
+
+fn frame_trace() -> Option<&'static std::path::Path> {
+    FRAME_TRACE
+        .get_or_init(|| std::env::var_os("HORIZON_FRAME_TRACE").map(Into::into))
+        .as_deref()
+}
+
+/// A step of a frame, on disk at once (`frame_trace`); nothing without it.
+pub fn trace(step: &str) {
+    use std::io::Write as _;
+    let Some(path) = frame_trace() else {
+        return;
+    };
+    let Ok(mut file) = std::fs::OpenOptions::new().append(true).create(true).open(path) else {
+        return;
+    };
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or_default();
+    let _ = writeln!(file, "{millis} {step}");
+    let _ = file.flush();
+}
+
+/// Ends the process with the frame trace as its sign, when one is on: the start's first frame
+/// can die inside the driver (no panic, no report), and the console keeps the frozen window.
+pub fn exit_with_frames() {
+    super::paint_boot_status();
+    std::process::exit(4);
+}
+
+/// `gfx-crash.txt` (`HORIZON_FRAME_TRACE` only): the frame trace, and the log's last lines —
+/// read from memory, not the log file (`logging::flush` may never reach it).
+pub fn write_crash_report() {
+    let Some(path) = frame_trace() else {
+        return;
+    };
+    let mut text = String::from("Horizon: the frames stopped here\n\n");
+    if let Ok(trace) = std::fs::read_to_string(path) {
+        text.push_str(&trace);
+    }
+    text.push_str("\nlog:\n");
+    for line in super::recent_lines_text() {
+        text.push_str(&line);
+        text.push('\n');
+    }
+    std::fs::write(super::gfx_crash_marker(), text).ok();
+    // The boot screen says it too, until the game draws over it.
+    super::paint_boot_status();
+}
+
 /// Called by the renderer after every presented frame.
 pub fn frame_presented() {
     static ORIGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     let origin = *ORIGIN.get_or_init(Instant::now);
     let millis = origin.elapsed().as_millis() as u64;
     LAST_FRAME.store(millis.saturating_add(1), Ordering::Release);
+    trace("presented");
 }
 
 /// Starts the watchdog when `HORIZON_FRAME_WATCHDOG` names a timeout in seconds (0 or unset:
