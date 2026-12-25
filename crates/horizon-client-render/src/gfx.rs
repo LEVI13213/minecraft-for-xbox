@@ -12409,6 +12409,23 @@ impl Renderer {
                         ),
                     }
                 }
+                // The CoreWindow compositor on Xbox may not take the first presented frame.
+                // Present it 2 more times with empty command buffers so the compositor picks it up.
+                for _ in 0..2 {
+                    let Some(surface) = self.surface.as_ref() else { break };
+                    match surface.get_current_texture() {
+                        wgpu::CurrentSurfaceTexture::Success(f) => {
+                            let encoder = self.device.create_command_encoder(
+                                &wgpu::CommandEncoderDescriptor {
+                                    label: Some("Horizon extra first frame"),
+                                },
+                            );
+                            self.queue.submit([encoder.finish()]);
+                            self.queue.present(f);
+                        }
+                        _ => break,
+                    }
+                }
             }
             if self.hdr.is_some()
                 && let Some(marker) = self.hdr_marker.take()
