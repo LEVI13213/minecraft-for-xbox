@@ -1,0 +1,81 @@
+name: Xbox Build
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  build-xbox:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+          targets: x86_64-uwp-windows-msvc
+
+      - name: Cache cargo registry and target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+
+      - name: Build horizon-xbox staticlib
+        run: cargo build --release -p horizon-xbox --target x86_64-uwp-windows-msvc
+
+      - name: Get native static libs
+        id: native-libs
+        shell: pwsh
+        run: |
+          $libs = cargo rustc -p horizon-xbox --release --target x86_64-uwp-windows-msvc -- -print native-static-libs 2>&1 | Select-Object -Last 1
+          echo "libs=$libs" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8
+
+      - name: Install MSBuild dependencies
+        shell: pwsh
+        run: |
+          # Ensure NuGet packages are restored for the Xbox C++/WinRT shell
+          Push-Location packaging/xbox
+          nuget restore HorizonXbox.vcxproj -PackagesDirectory packages
+          Pop-Location
+
+      - name: Build Xbox C++/WinRT shell with MSBuild
+        shell: pwsh
+        run: |
+          $rustLibDir = "target/x86_64-uwp-windows-msvc/release"
+          $nativeLibs = "${{ steps.native-libs.outputs.libs }}"
+          Push-Location packaging/xbox
+          msbuild HorizonXbox.vcxproj `
+            /p:Configuration=Release `
+            /p:Platform=x64 `
+            "/p:RustLibDir=$rustLibDir" `
+            "/p:RustNativeLibs=$nativeLibs"
+          Pop-Location
+
+      - name: Package Xbox app bundle
+        shell: pwsh
+        run: |
+          $outDir = "packaging/xbox/out/Release"
+          $artifactName = "HorizonXbox-x64-Release"
+          Compress-Archive -Path "$outDir\*" -DestinationPath "$artifactName.zip" -Force
+          echo "artifact=$artifactName.zip" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8
+
+      - name: Upload Xbox build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: horizon-xbox-release
+          path: ${{ steps.package.outputs.artifact }}
+          retention-days: 7
