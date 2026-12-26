@@ -6,8 +6,12 @@ use super::*;
 /// until the next range would pass `budget` bytes (it keeps what is left; the
 /// first range moves whatever its size, so none keeps the page closed), the
 /// copies into `encoder`, the ranges' flat draw ids (`flat`) and, in the
-/// section arena, GPU culling's records (`records`) along. False when the other
-/// pages have no room left.
+/// section arena, GPU culling's records (`records`) along.
+///
+/// Returns `(moved, released)`: whether any mesh was moved, and the arena ranges
+/// `(page, start, vertices)` that were vacated by the move. The caller decides
+/// when to release them (immediately or deferred) so the GPU's copy commands
+/// complete before the range is reused for different mesh data.
 pub(super) fn move_off_page<'a>(
     arena: &mut arena::Arena,
     encoder: &mut wgpu::CommandEncoder,
@@ -17,12 +21,13 @@ pub(super) fn move_off_page<'a>(
     page: u32,
     part: Part,
     budget: &mut u64,
-) -> bool {
+) -> (bool, Vec<(u32, u64, u64)>) {
     debug_assert!(
         records.is_none() || matches!(part, Part::Section { .. }),
         "records follow the section arena's ranges"
     );
     let mut moved = false;
+    let mut released = Vec::new();
     for s in meshes {
         // Nothing of a mesh here: split, one without solid quads (its (0, 0) is no
         // range of page 0); in the other arenas, one without translucent quads.
@@ -34,10 +39,13 @@ pub(super) fn move_off_page<'a>(
             break;
         }
         let Some(to) = arena.alloc_moved(vertices) else {
-            return false;
+            return (false, released);
         };
         arena.copy(encoder, (page, start), to, vertices);
-        arena.release(page, start, vertices);
+        // Defer the release: the copy command hasn't executed on the GPU yet.
+        // Releasing immediately would let the range be reallocated before the copy
+        // completes, causing the GPU to read stale or mixed data (vanishing chunks).
+        released.push((page, start, vertices));
         if let (Some((flat, device, uploads)), Some(id)) = (&mut flat, s.flat_id) {
             let key = match part {
                 Part::Translucent => to.0 + flat::TRANSLUCENT_KEYS,
@@ -55,5 +63,5 @@ pub(super) fn move_off_page<'a>(
         *budget = budget.saturating_sub(bytes);
         moved = true;
     }
-    true
+    (true, released)
 }

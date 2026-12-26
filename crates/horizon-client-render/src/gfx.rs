@@ -1053,6 +1053,13 @@ pub struct Renderer {
     offscreen: Option<wgpu::Texture>,
     /// Offscreen submissions still on the GPU: at most two frames run ahead.
     in_flight: std::collections::VecDeque<wgpu::SubmissionIndex>,
+    /// Arena ranges released by `compact_arena` / `move_off_page`, deferred by one
+    /// frame so the GPU's copy commands (old→new arena position) complete before the
+    /// range is reused for different mesh data. Prevents chunks from vanishing after
+    /// render-distance changes trigger compaction.
+    deferred_releases: std::collections::VecDeque<(u32, u64, u64, u64)>,
+    /// Monotonic frame counter, used to age deferred arena releases.
+    frame_index: u64,
     /// Splitscreen: the caller waits for the GPU once every player has submitted
     /// (`wait_in_flight`), so one player's work overlaps the GPU drawing another's.
     pub paced_elsewhere: bool,
@@ -5181,6 +5188,8 @@ impl Renderer {
             )),
             offscreen,
             in_flight: std::collections::VecDeque::new(),
+            deferred_releases: std::collections::VecDeque::new(),
+            frame_index: 0,
             paced_elsewhere: false,
             first_frame: if previous.is_none() {
                 FirstFrame::Acquire
@@ -6652,9 +6661,19 @@ impl Renderer {
         let gpu = self.gpu_culling.as_mut().map(|g| &mut g.records);
         let split = self.translucent_arena.is_some();
         let (arena, part) = (&mut self.arena, Part::Section { split });
-        if !move_off_page(arena, encoder, flat, gpu, meshes, page, part, &mut budget) {
+        let (moved, released) =
+            move_off_page(arena, encoder, flat, gpu, meshes, page, part, &mut budget);
+        if !moved {
             // The other pages have no room after all.
             arena.reopen();
+        } else {
+            // Defer releasing the vacated ranges by one frame: the GPU's copy
+            // commands (old→new position) recorded in `encoder` must complete
+            // before the range is reused for different mesh data.
+            let release_at = self.frame_index + 1;
+            for range in released {
+                self.deferred_releases.push_back((range.0, range.1, range.2, release_at));
+            }
         }
         // With every mesh moved off, the page stays closed so this frame's
         // uploads can't refill it: `trim` returns it and clears `closing`.
@@ -6735,10 +6754,19 @@ impl Renderer {
         }
         .map(|f| (f, &self.device, &mut self.section_uploads));
         // GPU culling's records follow the section arena alone.
-        if !move_off_page(arena, encoder, flat, None, meshes, page, part, &mut budget) {
+        let (moved, _released) =
+            move_off_page(arena, encoder, flat, None, meshes, page, part, &mut budget);
+        if !moved {
             // New ranges took the room: both pages stay, drawn, until a later try.
             arena.reopen();
             self.shrink_gate.wait(now, SHRINK_RETRY);
+        } else {
+            // Translucent/indices releases are safe immediately: their data is
+            // rewritten each frame and not referenced across frames like solid
+            // section draws are.
+            for (page, start, vertices) in _released {
+                arena.release(page, start, vertices);
+            }
         }
     }
     /// Block-entity blocks of every meshed section (see `SectionMesh::block_entities`).
@@ -8185,6 +8213,19 @@ impl Renderer {
         if self.device_lost() {
             return Err("the graphics device was lost".into());
         }
+        // Release arena ranges deferred from previous frames: their copy commands
+        // (old→new position) have completed on the GPU by now, so the ranges are
+        // safe to reuse. Prevents chunks from vanishing after render-distance
+        // changes trigger `compact_arena` to move meshes.
+        let now = self.frame_index;
+        while let Some(&(page, start, vertices, release_at)) = self.deferred_releases.front() {
+            if release_at > now {
+                break;
+            }
+            self.deferred_releases.pop_front();
+            self.arena.release(page, start, vertices);
+        }
+        self.frame_index = now.wrapping_add(1);
         let saved = self.screenshot_saves.finished();
         self.saved_screenshots.extend(saved);
         if let Some(request) = self.capture.take() {
@@ -8202,24 +8243,15 @@ impl Renderer {
             return Err("the graphics device was lost".into());
         }
         if !matches!(rendered, Ok(true)) && !frame.hud.patches.is_empty() {
-            let section_copies = self.section_copies.take();
-            let has_section_copies = section_copies.is_some();
-            let mut encoder = section_copies.unwrap_or_else(|| {
-                self.device
-                    .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                        label: Some("Horizon atlas patches"),
-                    })
-            });
+            let mut encoder = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("Horizon atlas patches"),
+                });
             self.hud
                 .upload_patches(&mut self.uploads, &mut encoder, &frame.hud.patches);
             self.uploads.finish(&encoder);
-            if has_section_copies {
-                self.section_copy_bytes = 0;
-                self.section_uploads.finish(&encoder);
-            }
             self.queue.submit([encoder.finish()]);
-        } else if let Some(copies) = self.take_section_copies() {
-            self.queue.submit([copies]);
         }
         // A scaled screenshot's frame never reached the window.
         rendered.map(|drawn| drawn && scaled.is_none())
