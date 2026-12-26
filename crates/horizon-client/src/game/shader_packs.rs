@@ -17,6 +17,7 @@ use super::{Dim, Game};
 use horizon_client::gfx::pack_draw::EntitySpan;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
+use std::time::{Duration, Instant};
 
 /// The values the player chose for pack `name`'s options (`shaderpacks/<name>.txt`).
 fn chosen_shader_options(name: &str) -> BTreeMap<String, String> {
@@ -258,6 +259,19 @@ impl Game<'_> {
                 renderer.drop_shader_packs();
             }
         }
+        // Defer the first automatic shader-pack load by 10 s so the game can boot stably
+        // before the heavy shader compile starts (avoids Xbox Series S D3D12 TDR at startup).
+        // A manual pick by the player (select() above) clears defer_until and loads immediately.
+        if !picked.is_empty()
+            && self.native_shaders.defer_until.is_none()
+            && self.native_shaders.picked != picked
+        {
+            self.native_shaders.defer_until = Some(Instant::now() + Duration::from_secs(10));
+            log::debug!(
+                "shader_packs: deferring first pack load ({}) by 10 s for stable boot",
+                picked
+            );
+        }
         // A pack whose pipelines were building runs once they are built, or is turned off.
         if let Some((dimension, name, started, report)) =
             self.renderer.as_mut().and_then(|r| r.poll_shader_pack())
@@ -309,7 +323,21 @@ impl Game<'_> {
                 path.display(),
                 self.native_shaders.picked
             );
-            self.tick_native_shader_pack(&path);
+            // Respect the startup deferral: don't load the pack until the delay has elapsed.
+            if let Some(defer_until) = self.native_shaders.defer_until {
+                if Instant::now() < defer_until {
+                    log::debug!(
+                        "shader_packs: pack {} deferred until {:?}, skipping this frame",
+                        selected,
+                        defer_until
+                    );
+                } else {
+                    self.native_shaders.defer_until = None;
+                    self.tick_native_shader_pack(&path);
+                }
+            } else {
+                self.tick_native_shader_pack(&path);
+            }
         } else if let Some(renderer) = &mut self.renderer
             && renderer.shader_pack_dimension() != Some(dimension)
             && !(super::native_shaders::linear_frame_switch() && refused(&path, fingerprint(&path)))

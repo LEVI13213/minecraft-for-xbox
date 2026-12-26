@@ -47,6 +47,9 @@ pub(super) struct NativeShaders {
     selection: String,
     resolved: PathBuf,
     resolved_at: Option<Instant>,
+    /// When the first automatic shader-pack load should be allowed (startup delay).
+    /// `None` means load immediately (e.g. after a manual pick by the player).
+    pub(super) defer_until: Option<Instant>,
 }
 
 impl NativeShaders {
@@ -78,6 +81,8 @@ impl NativeShaders {
         self.picked = name.to_owned();
         self.stamp = None;
         self.looked = None;
+        // A manual pick by the player loads immediately: no startup delay.
+        self.defer_until = None;
     }
 
     pub fn picking(name: &str) -> Self {
