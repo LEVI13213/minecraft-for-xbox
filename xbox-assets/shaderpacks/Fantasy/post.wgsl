@@ -1,6 +1,6 @@
 fn fy_bloom_extract(col: vec3<f32>) -> vec3<f32> {
     let peak = max(col.r, max(col.g, col.b));
-    let excess = max(peak - 1.0, 0.0);
+    let excess = max(peak - 1.02, 0.0);
     if (excess <= 0.0) {
         return vec3<f32>(0.0);
     }
@@ -8,18 +8,14 @@ fn fy_bloom_extract(col: vec3<f32>) -> vec3<f32> {
     return min(col * scale, vec3<f32>(3.0));
 }
 
-fn fy_tonemap_knee(col: vec3<f32>) -> vec3<f32> {
-    let x = max(col, vec3<f32>(0.0));
-    let peak = max(x.r, max(x.g, x.b));
-    let knee = 0.86;
-    if (peak <= knee) {
-        return x;
-    }
-    let ceiling = 0.95;
-    let span = ceiling - knee;
-    let over = peak - knee;
-    let mapped_peak = knee + span * (1.0 - exp(-over / span));
-    return x * (mapped_peak / max(peak, 1e-4));
+fn fy_aces(x: vec3<f32>) -> vec3<f32> {
+    let a = 2.51;
+    let b = 0.03;
+    let c = 2.43;
+    let d = 0.59;
+    let e = 0.14;
+    let v = max(x, vec3<f32>(0.0));
+    return clamp((v * (a * v + b)) / (v * (c * v + d) + e), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
 fn post(input: PostInput) -> vec4<f32> {
@@ -30,7 +26,7 @@ fn post(input: PostInput) -> vec4<f32> {
     let scale_1080 = res.y / 1080.0;
     let texel = (3.8 * scale_1080) / res;
 
-    // Stufe 1a: Selektiver Bloom (8-Tap-Ring)
+    // 8-tap selective bloom ring
     let b0 = vec2<f32>( 1.0,  0.0) * texel;
     let b1 = vec2<f32>(-1.0,  0.0) * texel;
     let b2 = vec2<f32>( 0.0,  1.0) * texel;
@@ -50,9 +46,9 @@ fn post(input: PostInput) -> vec4<f32> {
     bloom += fy_bloom_extract(textureSample(scene_color, linear_sampler, clamp(uv + b6, vec2<f32>(0.0), vec2<f32>(1.0))).rgb) * 0.07;
     bloom += fy_bloom_extract(textureSample(scene_color, linear_sampler, clamp(uv + b7, vec2<f32>(0.0), vec2<f32>(1.0))).rgb) * 0.07;
 
-    // Stufe 1b: Additiver God-Ray-Schleier (<= 0.08) nur bei tiefer Sonne in der Overworld
+    // Subtle additive god-rays when the sun is low in the Overworld
     let sun_dir = fn_safe_normalize(frame.sun_direction);
-    let low_sun_mask = smoothstep(-0.08, 0.03, sun_dir.y) * (1.0 - smoothstep(0.14, 0.28, sun_dir.y)) * (1.0 - frame.rain * 0.85);
+    let low_sun_mask = smoothstep(-0.08, 0.03, sun_dir.y) * (1.0 - smoothstep(0.16, 0.34, sun_dir.y)) * (1.0 - frame.rain * 0.85);
     var god_rays = vec3<f32>(0.0);
 
     if (frame.dimension == 0 && low_sun_mask > 0.005) {
@@ -73,27 +69,22 @@ fn post(input: PostInput) -> vec4<f32> {
                 accum += sky_open * (1.0 - f32(i) * 0.12);
             }
             let radial_falloff = 1.0 - smoothstep(0.08, 0.85, length(uv - sun_uv));
-            let ray_strength = clamp((accum / 6.0) * radial_falloff * low_sun_mask * 0.11, 0.0, 0.08);
-            let ray_tint = mix(vec3<f32>(1.0, 0.56, 0.24), vec3<f32>(1.0, 0.82, 0.48), clamp(sun_dir.y * 4.0, 0.0, 1.0));
-            god_rays = min(ray_tint * ray_strength, vec3<f32>(0.08));
+            let ray_strength = clamp((accum / 6.0) * radial_falloff * low_sun_mask * 0.14, 0.0, 0.10);
+            let ray_tint = mix(vec3<f32>(1.0, 0.58, 0.24), vec3<f32>(1.0, 0.84, 0.52), clamp(sun_dir.y * 3.5, 0.0, 1.0));
+            god_rays = ray_tint * ray_strength;
         }
     }
 
-    var col = max(base, vec3<f32>(0.0)) + bloom * 0.30 + god_rays;
+    var col = max(base, vec3<f32>(0.0)) + bloom * 0.26 + god_rays;
 
-    // Stufe 2: Kinolook-Grading (Warm-Lift in Schatten, Magenta im Abendrot, leichte Vignette)
-    let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let shadow_mask = pow(max(1.0 - clamp(luma * 2.4, 0.0, 1.0), 1e-4), 2.0);
-    col += vec3<f32>(0.022, 0.012, 0.004) * shadow_mask;
-
-    let twilight = clamp(1.0 - abs(sun_dir.y) * 4.2, 0.0, 1.0) * select(0.0, 1.0, frame.dimension == 0);
-    let mid_mask = smoothstep(0.08, 0.45, luma) * (1.0 - smoothstep(0.45, 0.85, luma));
-    col = mix(col, col * vec3<f32>(1.04, 0.96, 1.05) + vec3<f32>(0.018, 0.003, 0.022) * mid_mask, twilight * 0.65);
-
-    let vig_coord = (uv - vec2<f32>(0.5)) * vec2<f32>(1.30, 1.0);
-    let vig = 1.0 - smoothstep(0.48, 1.28, length(vig_coord)) * 0.14;
+    // Gentle vignette only — no muddy shadow lift or magenta midtone wash.
+    let vig_coord = (uv - vec2<f32>(0.5)) * vec2<f32>(1.28, 1.0);
+    let vig = 1.0 - smoothstep(0.54, 1.32, length(vig_coord)) * 0.12;
     col *= vig;
 
-    let mapped = fy_tonemap_knee(col);
-    return vec4<f32>(clamp(mapped, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+    var mapped = fy_aces(col * 1.15);
+    let luma = dot(mapped, vec3<f32>(0.2126, 0.7152, 0.0722));
+    mapped = clamp(mix(vec3<f32>(luma), mapped, 1.14), vec3<f32>(0.0), vec3<f32>(1.0));
+
+    return vec4<f32>(mapped, 1.0);
 }

@@ -40,22 +40,22 @@ fn sky(input: SkyInput) -> vec4<f32> {
     let twilight = clamp(1.0 - abs(sun_dir.y) * 4.2, 0.0, 1.0) * (1.0 - frame.rain * 0.75);
     let weather_cover = clamp(frame.rain * 0.74 + frame.thunder * 0.26, 0.0, 1.0);
 
-    // Märchenhafter Verlauf: Bernstein/Gold -> Magenta -> Indigo
-    let night_indigo = vec3<f32>(0.03, 0.045, 0.14);
-    let day_indigo = vec3<f32>(0.22, 0.40, 0.78);
-    let dusk_indigo = vec3<f32>(0.13, 0.11, 0.34);
+    // Märchenhafter Verlauf: Bernstein/Gold -> klares Azur/Abendrot -> tiefes Blau
+    let night_indigo = vec3<f32>(0.02, 0.035, 0.11);
+    let day_indigo = vec3<f32>(0.18, 0.44, 0.96);
+    let dusk_indigo = vec3<f32>(0.14, 0.16, 0.44);
     var zenith_col = mix(night_indigo, day_indigo, day_factor);
     zenith_col = mix(zenith_col, dusk_indigo, twilight * 0.65);
 
-    let mid_magenta = mix(vec3<f32>(0.07, 0.08, 0.22), vec3<f32>(0.46, 0.64, 0.88), day_factor);
-    let dusk_magenta = vec3<f32>(0.62, 0.24, 0.52);
-    let mid_col = mix(mid_magenta, dusk_magenta, twilight * 0.75);
+    let mid_magenta = mix(vec3<f32>(0.05, 0.07, 0.19), vec3<f32>(0.42, 0.68, 1.02), day_factor);
+    let dusk_magenta = vec3<f32>(0.88, 0.36, 0.46);
+    let mid_col = mix(mid_magenta, dusk_magenta, twilight * 0.72);
 
-    let night_horizon = vec3<f32>(0.07, 0.09, 0.24);
-    let day_horizon = vec3<f32>(0.64, 0.78, 0.90);
-    let amber_gold = vec3<f32>(0.98, 0.58, 0.22);
+    let night_horizon = vec3<f32>(0.05, 0.08, 0.20);
+    let day_horizon = vec3<f32>(0.72, 0.88, 1.08);
+    let amber_gold = vec3<f32>(1.28, 0.64, 0.24);
     var horizon_col = mix(night_horizon, day_horizon, day_factor);
-    horizon_col = mix(horizon_col, amber_gold, twilight * 0.82);
+    horizon_col = mix(horizon_col, amber_gold, twilight * 0.85);
 
     let mid_band = smoothstep(0.02, 0.38, abs(up)) * (1.0 - smoothstep(0.38, 0.85, abs(up)));
     var col = mix(zenith_col, mid_col, mid_band * 0.85);

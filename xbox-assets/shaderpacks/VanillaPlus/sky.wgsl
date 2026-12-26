@@ -35,27 +35,24 @@ fn sky(input: SkyInput) -> vec4<f32> {
     let sunset_factor = clamp(1.0 - abs(sun_dir.y) * 4.5, 0.0, 1.0) * (1.0 - frame.rain * 0.75);
     let weather_cover = clamp(frame.rain * 0.72 + frame.thunder * 0.28, 0.0, 1.0);
 
-    let night_zenith = vec3<f32>(0.035, 0.06, 0.13);
-    let day_zenith = mix(frame.sky_color * vec3<f32>(0.88, 0.96, 1.06), vec3<f32>(0.36, 0.56, 0.88), 0.35);
+    let night_zenith = vec3<f32>(0.025, 0.045, 0.11);
+    let day_zenith = vec3<f32>(0.24, 0.50, 0.96);
     var zenith_tint = mix(night_zenith, day_zenith, day_factor);
 
-    let night_horizon = vec3<f32>(0.07, 0.11, 0.21);
-    let day_horizon = mix(frame.fog_color, vec3<f32>(0.68, 0.80, 0.92), 0.40);
-    let warm_peach = vec3<f32>(0.96, 0.54, 0.28);
+    let night_horizon = vec3<f32>(0.05, 0.085, 0.18);
+    let day_horizon = vec3<f32>(0.68, 0.84, 1.02);
+    let warm_peach = vec3<f32>(1.15, 0.58, 0.26);
     var horizon_tint = mix(night_horizon, day_horizon, day_factor);
-    horizon_tint = mix(horizon_tint, warm_peach, sunset_factor * 0.62);
+    horizon_tint = mix(horizon_tint, warm_peach, sunset_factor * 0.72);
 
-    var base_sky = mix(input.color.rgb * 0.78, zenith_tint, 0.45);
-    base_sky = mix(base_sky, horizon_tint, horizon_factor * 0.68);
+    var base_sky = mix(zenith_tint, horizon_tint, horizon_factor * 0.82);
 
     // Wolkendecke verdichten bei Regen/Gewitter (weicher Übergang zum Horizont)
     let storm_col = mix(vec3<f32>(0.22, 0.25, 0.30), vec3<f32>(0.10, 0.11, 0.14), frame.thunder) * (0.35 + 0.65 * day_factor);
     let cloud_veil = smoothstep(-0.05, 0.45, up) * weather_cover;
     base_sky = mix(base_sky, storm_col, cloud_veil * 0.85);
 
-    // Basishimmel + Horizont auf <= 0.60 deckeln, damit nichts ausblutet
-    let horizon_cap = mix(0.85, 0.58, horizon_factor);
-    var col = min(max(base_sky, vec3<f32>(0.0)), vec3<f32>(horizon_cap));
+    var col = max(base_sky, vec3<f32>(0.0));
 
     // Dezente Sterne bei Nacht (abgeschaltet bei Nachtsicht, Blindheit, Dunkelheit oder Regen)
     let effect_mask = clamp(1.0 - max(frame.night_vision, max(frame.blindness, frame.darkness)), 0.0, 1.0);

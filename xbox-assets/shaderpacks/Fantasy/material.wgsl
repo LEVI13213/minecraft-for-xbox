@@ -15,8 +15,8 @@ fn fy_sample_shadow(world_rel: vec3<f32>) -> f32 {
     }
 
     let texel = 1.0 / max(frame.shadow_resolution, 256.0);
-    let spread = texel * 1.55;
-    let ref_d = clamp(sh.z - 0.0008, 0.0, 1.0);
+    let spread = texel * 1.45;
+    let ref_d = clamp(sh.z - 0.0007, 0.0, 1.0);
 
     let o0 = vec2<f32>(-0.37, -0.79) * spread;
     let o1 = vec2<f32>( 0.81, -0.29) * spread;
@@ -56,8 +56,8 @@ fn material(input: MaterialInput) -> Surface {
     let view_dir = fn_safe_normalize(-input.position);
     let light_dir = fn_safe_normalize(frame.light_direction);
     let sun_dir = fn_safe_normalize(frame.sun_direction);
-    let day_factor = clamp(sun_dir.y * 2.4 + 0.35, 0.0, 1.0);
-    let twilight = clamp(1.0 - abs(sun_dir.y) * 4.2, 0.0, 1.0);
+    let day_factor = clamp(sun_dir.y * 2.6 + 0.25, 0.0, 1.0);
+    let twilight = clamp(1.0 - abs(sun_dir.y) * 4.2, 0.0, 1.0) * (1.0 - frame.rain * 0.75);
 
     let shadow_vis = fy_sample_shadow(input.position);
 
@@ -68,35 +68,34 @@ fn material(input: MaterialInput) -> Surface {
     let n_lit = select(fy_apply_labpbr_normal(input, n_geom), fn_water_normal(world_pos.xz, frame.time), is_water);
 
     if (is_water) {
-        let distort = n_lit.xz * 0.038;
+        let distort = n_lit.xz * 0.026;
         let refl_uv = clamp(vec2<f32>(input.screen.x, 1.0 - input.screen.y) + distort, vec2<f32>(0.002), vec2<f32>(0.998));
-        let refr_uv = clamp(input.screen + distort * 0.70, vec2<f32>(0.002), vec2<f32>(0.998));
+        let refr_uv = clamp(input.screen + distort * 0.58, vec2<f32>(0.002), vec2<f32>(0.998));
 
-        var refl_col = mix(vec3<f32>(0.10, 0.12, 0.28), frame.sky_color * 0.85, day_factor);
+        var refl_col = mix(vec3<f32>(0.04, 0.07, 0.16), frame.sky_color * 0.95, day_factor);
         if (frame.has_reflection != 0u) {
             refl_col = textureSample(reflection, reflection_sampler, refl_uv).rgb;
         }
         let refr_col = fy_load_opaque(refr_uv);
 
-        let caust = fn_caustics(world_pos.xz + n_lit.xz * 0.35, frame.time);
-        let caust_light = caust * shadow_vis * (0.25 + 0.75 * day_factor) * (1.0 - frame.rain * 0.7);
-        let emerald_tint = mix(vec3<f32>(0.05, 0.34, 0.36), vec3<f32>(0.08, 0.52, 0.46), clamp(caust * 0.6 + day_factor * 0.4, 0.0, 1.0)) * input.tint.rgb;
-        let under_water = refr_col * mix(vec3<f32>(0.78, 0.94, 0.92), emerald_tint * 2.25, 0.62) + vec3<f32>(0.14, 0.46, 0.42) * caust_light * 0.38;
+        let caust = fn_caustics(world_pos.xz + n_lit.xz * 0.30, frame.time);
+        let caust_light = caust * shadow_vis * (0.2 + 0.8 * day_factor) * (1.0 - frame.rain * 0.7);
+        let teal_absorb = mix(vec3<f32>(0.34, 0.72, 0.78), vec3<f32>(0.12, 0.50, 0.56) * input.tint.rgb, 0.55);
+        let under_water = refr_col * teal_absorb + vec3<f32>(0.10, 0.42, 0.44) * caust_light * 0.35;
 
         let ndotv = clamp(dot(n_lit, view_dir), 0.0, 1.0);
-        let fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 1e-4), 4.2);
+        let fresnel = 0.04 + 0.96 * pow(max(1.0 - ndotv, 1e-4), 4.6);
 
         let half_vec = fn_safe_normalize(light_dir + view_dir);
-        let spec_main = pow(max(dot(n_lit, half_vec), 1e-4), 180.0) * 1.25;
-        let glint_noise = fn_noise2(world_pos.xz * 6.5 + vec2<f32>(frame.time * 1.4, -frame.time * 1.1));
-        let sparkle = pow(max(dot(n_lit, half_vec), 1e-4), 48.0) * smoothstep(0.76, 0.96, glint_noise) * 0.75;
-        let sun_spec_col = mix(vec3<f32>(1.0, 0.56, 0.24), vec3<f32>(1.0, 0.96, 0.86), day_factor);
+        let spec_main = pow(max(dot(n_lit, half_vec), 1e-4), 210.0) * 2.4;
+        let glint_noise = fn_noise2(world_pos.xz * 6.5 + vec2<f32>(frame.time * 1.3, -frame.time * 1.0));
+        let sparkle = pow(max(dot(n_lit, half_vec), 1e-4), 56.0) * smoothstep(0.78, 0.97, glint_noise) * 0.9;
+        let sun_spec_col = mix(vec3<f32>(1.0, 0.58, 0.26), vec3<f32>(1.0, 0.96, 0.86), day_factor);
         let total_spec = sun_spec_col * (spec_main + sparkle) * shadow_vis * (1.0 - frame.rain * 0.72);
 
-        let refl_weight = clamp(fresnel * 0.74, 0.06, 0.74);
+        let refl_weight = clamp(fresnel * 0.80, 0.06, 0.80);
         let water_lit = mix(under_water, refl_col, refl_weight) + total_spec;
-        let water_safe = min(max(water_lit, vec3<f32>(0.0)), vec3<f32>(0.95));
-        return Surface(vec4<f32>(water_safe, clamp(mix(0.56, 0.94, fresnel), 0.50, 0.95)));
+        return Surface(vec4<f32>(max(water_lit, vec3<f32>(0.0)), clamp(mix(0.56, 0.94, fresnel), 0.50, 0.95)));
     }
 
     var pbr_ao = 1.0;
@@ -107,40 +106,35 @@ fn material(input: MaterialInput) -> Surface {
         pbr_emit = select(0.0, spec_s, spec_s < (254.5 / 255.0));
     }
 
-    // Albedo-Rolloff schützt Schnee, Quarz, Sand und Birke vor Überbelichtung
     let raw_albedo = max(input.albedo.rgb * input.tint.rgb, vec3<f32>(0.0));
-    let base_albedo = raw_albedo / (vec3<f32>(1.0) + max(raw_albedo - vec3<f32>(0.82), vec3<f32>(0.0)) * 2.5);
-
     let sky_light = input.light.y;
     let block_light = input.light.x;
+    let sky_curve = sky_light * sky_light;
     let ndotl = max(dot(n_lit, light_dir), 0.0);
 
-    let sky_masked_shadow = mix(1.0, shadow_vis, smoothstep(0.15, 0.65, sky_light));
-    let shadow_factor = max(sky_masked_shadow, 0.22);
+    // Dramatic warm golden-hour sunlight vs. cool slate-blue shadows (no muddy purple wash!).
+    let shadow_mask = mix(1.0, shadow_vis, smoothstep(0.18, 0.62, sky_light));
+    var sun_col = mix(vec3<f32>(0.22, 0.30, 0.58), vec3<f32>(1.04, 0.94, 0.78), day_factor);
+    sun_col = mix(sun_col, vec3<f32>(1.10, 0.58, 0.28), twilight * 0.78);
+    let sun_intensity = mix(0.32, 2.05, day_factor) * (1.0 - frame.rain * 0.65);
+    let direct = sun_col * (ndotl * shadow_mask * sky_curve * sun_intensity);
 
-    var sun_tint = mix(vec3<f32>(0.22, 0.28, 0.52), vec3<f32>(1.02, 0.96, 0.86), day_factor);
-    sun_tint = mix(sun_tint, vec3<f32>(1.06, 0.66, 0.36), twilight * 0.55);
-    let direct = sun_tint * ndotl * shadow_factor * sky_light * (1.0 - frame.rain * 0.55);
+    let hemi = mix(0.60, 1.0, n_lit.y * 0.5 + 0.5);
+    let cool_day_fill = vec3<f32>(0.22, 0.30, 0.46);
+    let cool_night_fill = vec3<f32>(0.04, 0.06, 0.13);
+    let sky_fill = mix(cool_night_fill, cool_day_fill, day_factor);
+    let cave_floor = vec3<f32>(0.022, 0.024, 0.032);
+    let ambient = (sky_fill * (0.10 + 0.90 * sky_curve) * hemi + cave_floor) * pbr_ao;
 
-    // Tiefviolettes Schatten-Fülllicht kombiniert mit Himmelslicht
-    let hemi = mix(0.28, 0.48, n_lit.y * 0.5 + 0.5);
-    let deep_violet_fill = vec3<f32>(0.16, 0.11, 0.28);
-    let sky_fill = mix(deep_violet_fill, frame.sky_color * 0.28 + deep_violet_fill * 0.55, day_factor);
-    let shadow_violet_boost = mix(1.26, 1.0, shadow_factor);
-    let ambient = sky_fill * (0.35 + 0.65 * sky_light) * hemi * 1.82 * pbr_ao * shadow_violet_boost;
-
-    let torch_curve = pow(max(block_light, 1e-4), 1.60);
+    let torch_curve = pow(max(block_light, 1e-4), 2.0);
     let colored_sample = block_light_color(input.position);
     let dyn_light = max(input.colored_light, colored_sample.rgb * colored_sample.a);
-    let torch_light = vec3<f32>(1.14, 0.66, 0.30) * torch_curve + dyn_light * 0.90;
+    let torch_light = vec3<f32>(1.45, 0.76, 0.28) * torch_curve + dyn_light * 1.05;
 
     let total_emission = max(input.emission, pbr_emit);
-    let diffuse_lit = base_albedo * (ambient + direct + torch_light);
-    let rolled_diffuse = vec3<f32>(1.0) - exp(-max(diffuse_lit, vec3<f32>(0.0)) * 2.60);
-    let capped_diffuse = min(rolled_diffuse, vec3<f32>(0.95));
+    let emissive = raw_albedo * total_emission * 2.6;
 
-    let emissive_boost = raw_albedo * total_emission * 1.95;
-    let lit = capped_diffuse + emissive_boost;
-
+    // Output linear HDR; post.wgsl handles god rays, bloom, and ACES filmic tonemapping.
+    let lit = raw_albedo * (ambient + direct + torch_light) + emissive;
     return Surface(vec4<f32>(max(lit, vec3<f32>(0.0)), input.albedo.a));
 }
