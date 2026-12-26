@@ -7141,6 +7141,7 @@ impl Renderer {
         let keys = columns.len() * self.layout.sections();
         if self.lods.is_empty()
             && self.lod_cutout.is_empty()
+            && self.lod_pending.is_none()
             && keys >= self.sections.len().max(BULK_REMOVAL_KEYS)
         {
             self.remove_columns_at_once(&columns);

@@ -1,0 +1,143 @@
+{
+  "project": {
+    "name": "Horizon (Minecraft Java Edition Port in Rust)",
+    "description": "Xbox-Port von Minecraft Java Edition, geschrieben in Rust mit wgpu als Grafik-Backend",
+    "root": "/home/levi/Downloads/horizon-xbox",
+    "language": "Rust (edition 2024, rust-version 1.95)",
+    "build_system": "Cargo Workspace",
+    "graphics_backend": "wgpu 30 (Vulkan/Metal/DX12)",
+    "license": "MIT"
+  },
+  "workspace_crates": {
+    "horizon-client-render": {
+      "path": "crates/horizon-client-render",
+      "responsibility": "Rendering-Engine, Chunk-Rendering, LOD, Textur-Atlas, GPU-Synchronisation",
+      "key_files": {
+        "gfx.rs": "Haupt-Renderer: draw_frame, upload, leave_section, upload_lods, compact_arena, render loop",
+        "chunk_map.rs": "Chunk-Mitgliedschaftsverwaltung mit Revision-Tracking",
+        "lod.rs": "LOD-Tile-System: fade_code, Tile, Pending, upload_lod, remove_lod",
+        "streaming.rs": "Chunk-Streaming, mark_loaded_sections_dirty",
+        "mesher.rs": "Mesh-Generierung für Chunk-Sections",
+        "atlas_sources.rs": "Textur-Atlas-Quellen",
+        "pack_atlas.rs": "Textur-Atlas-Packing und Stitching",
+        "gfx/off_page.rs": "Mesh-Verschiebung zwischen GPU-Seiten (move_off_page)",
+        "gfx/cull.rs": "Occlusion Culling",
+        "gfx/upload.rs": "GPU-Upload-Logik",
+        "gfx/arena.rs": "GPU-Memory-Arena-Verwaltung",
+        "gfx/visbuffer.rs": "Visibility-Buffer für Rendering",
+        "gfx/submit.rs": "Command-Submission an GPU",
+        "world.rs": "Welt-Rendering-Zustand",
+        "level_loading.rs": "Level-Laden und Welt-Initialisierung"
+      },
+      "xbox_specific": {
+        "path": "crates/horizon-xbox",
+        "responsibility": "Xbox-spezifische Anpassungen, Main-Entry-Point",
+        "key_file": "xbox_main.rs"
+      }
+    },
+    "horizon-world": {
+      "path": "crates/horizon-world",
+      "responsibility": "Welt-Logik: Blöcke, Chunks, Entities, Physik, Weltgeneration",
+      "key_files": {
+        "chunk.rs": "Chunk-Datenstruktur mit Sections",
+        "level/mod.rs": "Level-Verwaltung",
+        "worldgen/generator.rs": "Weltgeneration",
+        "registry.rs": "Block- und Item-Registrierung",
+        "datafix/": "Welt-Daten-Migration"
+      }
+    },
+    "horizon-client": {
+      "path": "crates/horizon-client",
+      "responsibility": "Client-Logik: Input, Netzwerk, Welt-Laden, Tick-Loop",
+      "key_files": {
+        "xbox_main.rs": "Xbox-Einstiegspunkt",
+        "tick_chunk_membership.rs": "Chunk-Mitgliedschaft pro Tick",
+        "ticket_levels.rs": "Chunk-Lade-Tickets",
+        "vanillagen/lod.rs": "Vanilla LOD-Generierung"
+      }
+    }
+  },
+  "rendering_data_flow": {
+    "step1_chunk_loading": {
+      "description": "Chunks werden vom Client geladen und in ChunkMap registriert",
+      "components": ["horizon-client: ChunkMap", "horizon-client-render: chunk_map.rs"],
+      "data": "Chunk-Key (x, z) -> Arc<Chunk>"
+    },
+    "step2_mesh_generation": {
+      "description": "Chunk-Sections werden zu Meshes tesselliert",
+      "components": ["horizon-client-render: mesher.rs"],
+      "data": "SectionMesh (solid/translucent quads, bounds, block entities, lights)"
+    },
+    "step3_gpu_upload": {
+      "description": "Meshes werden in GPU-Arena hochgeladen",
+      "components": ["horizon-client-render: gfx.rs (upload, upload_mesh), gfx/arena.rs"],
+      "data": "SectionGpu mit GPU-Buffer-Ranges, flat_id, gpu_id",
+      "note": "Deferred releases verhindern, dass GPU-Kopien überschrieben werden (move_off_page)"
+    },
+    "step4_lod_management": {
+      "description": "LOD-Tiles für weit entferntes Gelände werden verwaltet",
+      "components": ["horizon-client-render: lod.rs, gfx.rs (upload_lods, remove_lod)"],
+      "data": "TileKey (x, z, level) -> Tile mit SectionGpu-Mesh",
+      "fade": "600ms Fade-in/Fade-out über LOD-Leveln"
+    },
+    "step5_frustum_culling": {
+      "description": "GPU-Culling bestimmt sichtbare Sections",
+      "components": ["horizon-client-render: gfx/cull.rs, gfx.rs (draw_frame walk)"],
+      "data": "Visible-Liste von Section-Keys mit Origins und Fade-Codes"
+    },
+    "step6_render": {
+      "description": "Sections und LODs werden als Instanzen gezeichnet",
+      "components": ["horizon-client-render: gfx.rs (draw_frame, instances), terrain.wgsl"],
+      "data": "Instanz-Buffer mit Origin, Fade-Code, Visibility"
+    },
+    "step7_texture_atlas": {
+      "description": "Texturen werden in Atlas gepackt",
+      "components": ["horizon-client-render: pack_atlas.rs, atlas_sources.rs"],
+      "data": "Packed-Textur-Atlas mit Mip-Maps"
+    }
+  },
+  "module_interactions": {
+    "chunk_streaming": {
+      "input": "Spielerposition, Render-Distanz",
+      "process": "ChunkMap.insert/remove -> mark sections dirty -> mesher -> upload",
+      "output": "Sichtbare Chunk-Sections im GPU-Buffer"
+    },
+    "lod_streaming": {
+      "input": "Spielerposition, LOD-Distanz",
+      "process": "Lod::update -> queue_lods -> upload_lods -> Tile sichtbar machen",
+      "output": "LOD-Tiles für Fernsicht"
+    },
+    "gpu_sync": {
+      "input": "Section-Uploads, LOD-Uploads, Arena-Verschiebungen",
+      "process": "Command-Encoder -> deferred releases -> queue.submit",
+      "output": "GPU-Buffer mit Mesh-Daten, sichtbar gerendert"
+    },
+    "xbox_adaptations": {
+      "input": "Xbox-Hardware-Limits, Controller-Input",
+      "process": "Render-Distanz-Anpassung, Texture-Filtering, HDR-Einstellungen",
+      "output": "Xbox-optimiertes Rendering"
+    }
+  },
+  "race_condition_risk_areas": {
+    "compact_arena": {
+      "file": "gfx.rs / gfx/off_page.rs",
+      "risk": "Mesh-Daten werden verschoben, alte Ranges werden deferred freigegeben. Wenn Release zu früh erfolgt, liest GPU stale/mixed Daten -> vanishing chunks.",
+      "mitigation": "Deferred releases um 1 Frame verzögert (release_at = frame_index + 1)"
+    },
+    "leave_section_release_left": {
+      "file": "gfx.rs",
+      "risk": "Sections werden als leaving markiert, nach 600ms (lod::FADE) freigegeben. Wenn schneller Spaltenwechsel, können Chunks entladen werden bevor neue nachgeladen sind.",
+      "symptom": "Löcher im Terrain, schwebende Blöcke"
+    },
+    "lod_cutout": {
+      "file": "gfx.rs (lod_cutout, set_lod_cutout)",
+      "risk": "Cutout definiert Spalten die von LODs überdeckt werden. Wenn nicht korrekt aktualisiert, werden Chunks entladen ohne LOD-Ersatz.",
+      "symptom": "LODs bleiben stehen, neue Chunks laden nicht nach"
+    },
+    "upload_lods_budget": {
+      "file": "gfx.rs (upload_lods)",
+      "risk": "LOD-Uploads sind budget-begrenzt. Bei hohem Budget-Verbrauch bleiben LODs pending und werden nicht gezeichnet.",
+      "symptom": "Entfernte LODs werden nicht aktualisiert"
+    }
+  }
+}
