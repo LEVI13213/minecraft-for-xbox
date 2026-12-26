@@ -90,3 +90,13 @@ startet 3x kalt und druckt submit-trace.txt + Log-Ende.
 
 Stand: 0.5.51 (`ac00acc`) gebaut, MSIX unter /tmp/dps/x/. Per-Frame-Dateischreiben entfernt
 (0.5.48), checks-Workflow grün (check_public_tree.py erlaubt die Android-Host-Dateien des Ports).
+
+## 2026-12-26 — Ursache bewiesen, Spiel läuft in der Welt (0.5.54.0 + SDR)
+
+- `0.5.53` hatte zwei Probleme: (1) Push-Build ohne `embed_resources=true` → startete in `no_resources.rs`, (2) Commit `2bf04c2` fügte 2 leere Extra-Presents nach dem ersten Frame ein (überschrieb den Frame mit schwarzen Backbuffern) und committete 6 stray `.rs`-Dateien im Repo-Root. In `0.5.54` (`c403eb8`) behoben.
+- `0.5.54.0` (`embed_resources=true`, Run `51873067199`, 446 MB MSIX) auf `10.117.15.29` getestet:
+  - **Ohne `sdr-title` (HDR10-PQ)**: Startete bis `world renderer ready` (8.5 s) und crashte ~8 s nach Handoff mit `Map buffer failed ... (0x887A0005)` (GPU suspended / TDR).
+  - **Mit `sdr-title` (`HORIZON_HDR_OUTPUT=none`)**: 0× `0x887A0005`, 0× Device Loss, Loading Screen in 4.8 s, World Renderer in 7.1 s, Audio + Vorbis-Musik aktiv, integrierter Server 26.3 gestartet, Spieler `Player04456` in der Welt gespawnt (1.4 GB Working Set).
+- Permanenter Fix in `0.5.55`:
+  - `crates/horizon-client/src/xbox_main.rs`: SDR (`HORIZON_HDR_OUTPUT=none`) ist auf Xbox Series S jetzt **Standard**; HDR kann zum Testen per `LocalState\hdr-title`-Datei aktiviert werden.
+  - `crates/horizon-client/src/game/xbox_ime.rs`: `probe()` loggt nur noch einmal (`std::sync::Once`) statt jeden Frame (~3.000 Zeilen/min).

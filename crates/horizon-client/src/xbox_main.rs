@@ -310,12 +310,10 @@ pub extern "C" fn horizon_xbox_main(
         }
         // `submit-trace`: the start's steps to its first present, each on disk at once, in
         // LocalState\submit-trace.txt (the log can lose the last lines a hanging frame wrote).
-        // `sdr-title`: HDR output off, whatever the display offers. The loading screen's renderer
-        // is made with HDR off alone (`Graphics::default`), yet `hdr::output` picks HDR10 PQ from
-        // what the display offers (`HORIZON_HDR_OUTPUT=pq|scrgb` only restricted that pick; a name
-        // it doesn't know means none), so the start's first frames present to an HDR10 swapchain
-        // even with `hdr:false` set. `none` is not one of the names: no HDR output at all.
-        if home.join("sdr-title").exists() {
+        // Default to SDR swapchain on Xbox Series S: HDR10 (PQ) caused DXGI 0x887A0005
+        // (GPU device suspended / TDR) ~8 s after handoff on 0.5.54.0. An `hdr-title`
+        // opt-in file in LocalState lets developers test HDR output explicitly.
+        if !home.join("hdr-title").exists() {
             std::env::set_var("HORIZON_HDR_OUTPUT", "none");
         }
         if home.join("submit-trace").exists() {

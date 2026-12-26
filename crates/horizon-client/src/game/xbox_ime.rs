@@ -4,7 +4,7 @@
 //! `horizon_xbox_get_ime_result` which forward to the UI thread via CoreWindow::Dispatcher.
 
 use std::ffi::CString;
-use std::sync::Mutex;
+use std::sync::{Mutex, Once};
 
 #[link(name = "horizon_xbox")]
 unsafe extern "C" {
@@ -21,9 +21,12 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// Probe is kept for API compatibility (no-op, the C++ shell initializes IME on startup).
+/// Probe is kept for API compatibility (the C++ shell initializes IME on startup).
 pub(super) fn probe() {
-    log::info!("xbox_ime: using CoreTextEditContext via C++ shell");
+    static LOGGED: Once = Once::new();
+    LOGGED.call_once(|| {
+        log::info!("xbox_ime: using CoreTextEditContext via C++ shell");
+    });
 }
 
 /// Show the system text-entry dialog over the game. The system dialog cannot be
