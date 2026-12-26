@@ -46,7 +46,9 @@ jobs:
         id: native-libs
         shell: pwsh
         run: |
-          $libs = cargo +nightly rustc -p horizon-xbox --release --target x86_64-uwp-windows-msvc -Z build-std -- -print native-static-libs 2>&1 | Select-Object -Last 1
+          $libs = ""
+          try { $libs = cargo +nightly rustc -p horizon-xbox --release --target x86_64-uwp-windows-msvc -Z build-std -- -print native-static-libs 2>&1 | Select-Object -Last 1 } catch {}
+          if (-not $libs) { $libs = "" }
           echo "libs=$libs" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8
 
       - name: Install MSBuild dependencies
