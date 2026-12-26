@@ -23,7 +23,9 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: stable
-          targets: x86_64-uwp-windows-msvc
+
+      - name: Add UWP target
+        run: rustup target add x86_64-uwp-windows-msvc
 
       - name: Cache cargo registry and target
         uses: actions/cache@v4
@@ -47,7 +49,6 @@ jobs:
       - name: Install MSBuild dependencies
         shell: pwsh
         run: |
-          # Ensure NuGet packages are restored for the Xbox C++/WinRT shell
           Push-Location packaging/xbox
           nuget restore HorizonXbox.vcxproj -PackagesDirectory packages
           Pop-Location
@@ -66,6 +67,7 @@ jobs:
           Pop-Location
 
       - name: Package Xbox app bundle
+        id: package
         shell: pwsh
         run: |
           $outDir = "packaging/xbox/out/Release"
